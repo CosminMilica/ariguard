@@ -28,7 +28,7 @@ spec:
         - operator: Exists
       containers:
         - name: agent
-          image: {{ include "ariguard.image" (dict "root" . "name" .Values.agent.image) | quote }}
+          image: {{ include "ariguard.image" (dict "root" . "name" .Values.agent.image "digest" .Values.agent.digest) | quote }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           args:
             - --object=/opt/ariguard/ariguard.bpf.o

@@ -1,5 +1,6 @@
 .PHONY: image kind-load help dev-up kubeconfig dev-down build build-bpf build-agent build-go build-compiler proto golden deploy load-policy demo-escape test fmt clean \
-	cover ci ci-hygiene ci-unit ci-contract ci-bpf ci-kernel ci-kernel-host compile-gen ci-rulegen ci-rulegen-host ci-e2e ci-security
+	cover ci ci-hygiene ci-unit ci-contract ci-bpf ci-kernel ci-kernel-host compile-gen ci-rulegen ci-rulegen-host ci-e2e ci-security \
+	ci-helm ci-version chart-package
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}'
@@ -64,7 +65,7 @@ IMAGE_PLATFORM ?= linux/$(shell go env GOARCH)
 
 # Release / Helm
 REGISTRY ?= ghcr.io/cosminmilica
-VERSION ?= 0.2.0
+VERSION ?= $(shell cat $(CURDIR)/VERSION)
 HELM_CHART ?= deploy/helm/ariguard
 HELM_RELEASE ?= ariguard
 HELM_NS ?= ariguard-system
@@ -205,7 +206,19 @@ ci-console: ## G7: console backend tests + frontend build + image builds (separa
 	docker build -t ariguard-console-backend:ci console/backend
 	docker build -t ariguard-console-frontend:ci console/frontend
 
-ci-helm: ## G8: Helm chart lint + rendered-manifest schema validation
+ci-version: ## VERSION is valid semver and matches the chart version and appVersion
+	@v=$$(cat VERSION); \
+	cv=$$(sed -n 's/^version: *//p' $(HELM_CHART)/Chart.yaml | tr -d '"'); \
+	av=$$(sed -n 's/^appVersion: *//p' $(HELM_CHART)/Chart.yaml | tr -d '"'); \
+	echo "$$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$$' || { echo "VERSION '$$v' is not semver"; exit 1; }; \
+	[ "$$cv" = "$$v" ] && [ "$$av" = "$$v" ] || { echo "VERSION=$$v but Chart.yaml version=$$cv appVersion=$$av"; exit 1; }; \
+	echo "version $$v consistent"
+
+chart-package: ## Package the Helm chart at VERSION into bin/
+	@mkdir -p bin
+	helm package $(HELM_CHART) --version $(VERSION) --app-version $(VERSION) -d bin
+
+ci-helm: ci-version ## G8: Helm chart lint + rendered-manifest schema validation
 	helm lint $(HELM_CHART)
 	helm template $(HELM_RELEASE) $(HELM_CHART) -n $(HELM_NS) | kubeconform -strict -summary -ignore-missing-schemas -
 	helm template $(HELM_RELEASE) $(HELM_CHART) -n $(HELM_NS) --set console.enabled=false >/dev/null

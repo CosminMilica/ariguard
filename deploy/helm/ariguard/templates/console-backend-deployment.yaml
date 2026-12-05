@@ -20,7 +20,7 @@ spec:
     spec:
       containers:
         - name: backend
-          image: {{ include "ariguard.image" (dict "root" . "name" .Values.console.backend.image) | quote }}
+          image: {{ include "ariguard.image" (dict "root" . "name" .Values.console.backend.image "digest" .Values.console.backend.digest) | quote }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           args:
             - --addr

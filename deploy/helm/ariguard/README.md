@@ -53,7 +53,8 @@ helm upgrade --install ariguard deploy/helm/ariguard -n ariguard-system \
 | Key | Default | Description |
 |---|---|---|
 | `image.registry` | `ghcr.io/cosminmilica` | image registry/namespace |
-| `image.tag` | `""` → `Chart.appVersion` | tag for all three images |
+| `image.tag` | `""` → `Chart.appVersion` | tag for all images (`X.Y.Z`, no `v`) |
+| `agent.digest`, `rulegen.digest`, `console.backend.digest`, `console.frontend.digest` | `""` | pin that image by digest (`sha256:…`); wins over the tag |
 | `image.pullPolicy` | `IfNotPresent` | pull policy |
 | `agent.image` | `ariguard-agent` | agent image name |
 | `agent.enforce` | `true` | `true` = kill at the terminal step; `false` = observe only |

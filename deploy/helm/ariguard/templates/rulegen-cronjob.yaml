@@ -30,7 +30,7 @@ spec:
           restartPolicy: Never
           containers:
             - name: rulegen
-              image: {{ include "ariguard.image" (dict "root" . "name" .Values.rulegen.image) | quote }}
+              image: {{ include "ariguard.image" (dict "root" . "name" .Values.rulegen.image "digest" .Values.rulegen.digest) | quote }}
               imagePullPolicy: {{ .Values.image.pullPolicy }}
               args:
                 - --rules-dir=/app/compiler/rules

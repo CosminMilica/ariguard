@@ -3,7 +3,11 @@
 {{- end -}}
 
 {{- define "ariguard.image" -}}
+{{- if .digest -}}
+{{- printf "%s/%s@%s" .root.Values.image.registry .name .digest -}}
+{{- else -}}
 {{- printf "%s/%s:%s" .root.Values.image.registry .name (include "ariguard.tag" .root) -}}
+{{- end -}}
 {{- end -}}
 
 {{- define "ariguard.labels" -}}

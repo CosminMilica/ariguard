@@ -24,6 +24,16 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7.0.1
+      - name: Check version
+        env:
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          make ci-version
+          version="$(cat VERSION)"
+          if [ "$REF_TYPE" = tag ] && [ "${REF_NAME#v}" != "$version" ]; then
+            echo "tag $REF_NAME does not match VERSION $version"; exit 1
+          fi
       - uses: ./.github/actions/setup
         with:
           bpf-linker: "true"
@@ -37,15 +47,28 @@ jobs:
           REF_TYPE: ${{ github.ref_type }}
           SHA: ${{ github.sha }}
         run: |
-          short="sha-${SHA:0:7}"
+          version="$(cat VERSION)"
+          tags=("sha-${SHA:0:7}")
+          if [ "$REF_TYPE" = tag ]; then
+            tags+=("$version")
+            case "$version" in *-*) ;; *) tags+=("${version%.*}") ;; esac
+          elif [ "$REF_NAME" = main ]; then
+            tags+=("edge")
+          fi
           build_push() {
-            name="$1"; ctx="$2"; df="$3"; img="$REGISTRY/$name"
-            tags="-t $img:$short"
-            [ "$REF_NAME" = "main" ] && tags="$tags -t $img:latest"
-            [ "$REF_TYPE" = "tag" ] && tags="$tags -t $img:$REF_NAME"
-            docker build $tags -f "$df" "$ctx"
+            img="$REGISTRY/$1"; args=()
+            for t in "${tags[@]}"; do args+=(-t "$img:$t"); done
+            docker build "${args[@]}" -f "$3" "$2"
             docker push --all-tags "$img"
           }
           build_push ariguard-agent . deploy/docker/Dockerfile
           build_push ariguard-console-backend console/backend console/backend/Dockerfile
           build_push ariguard-console-frontend console/frontend console/frontend/Dockerfile
+      - name: Package chart
+        if: github.ref_type == 'tag'
+        run: make chart-package
+      - uses: actions/upload-artifact@v7.0.2
+        if: github.ref_type == 'tag'
+        with:
+          name: helm-chart
+          path: bin/ariguard-*.tgz
