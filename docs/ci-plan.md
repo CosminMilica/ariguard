@@ -37,7 +37,7 @@ The repo is public, so everything runs on free GitHub tiers. No paid runners or 
 | G1 unit | `ci-unit` | `cargo test -p ariguard-common`, `go test ./...`, `pytest`, `check_audit.py --self-test` | yes |
 | G2 contract | `ci-contract` | golden regenerated = committed, `go mod tidy -diff`, `buf breaking` vs `origin/main` | yes |
 | G3 bpf | `ci-bpf` | object builds; Go mirror = object BTF (sizes, offsets, names, map types/capacities); program/section contract; ≤ 512 insns per program | yes |
-| G4 kernel | `ci-kernel KERNEL=…`, `ci-kernel-host` | object loads + attaches on 5.15, 6.1, 6.6, 6.12, 7.0, stable (VM) and the runner kernel; chain → `compromised`, fragments, out of order, expiry, hot swap | yes |
+| G4 kernel | `ci-kernel KERNEL=…`, `ci-kernel-host` | object loads + attaches on 5.15, 6.1, 6.6, 6.12, 7.0, stable (VM) and the runner kernel; chain → `compromised`, fragments, out of order, expiry, hot swap; verifier stats per program ≤ 70% of 1M processed insns, no >15% (and >2,000 insns) regression vs baseline | yes |
 | G5 e2e | `ci-e2e` | `go test ./test/e2e` on kind, directly on the runner kernel: detect + enforce exit checks, plus `TestIsolation` (quarantine label + deny-all NetworkPolicy via the isolate overlay) | yes |
 | G6 security | `ci-security` | `govulncheck`, `cargo deny check`, `pip-audit`, `gitleaks` (full history) | yes |
 | G7 perf | — | latency + memory-vs-process (EVAL-4.1/4.2) | later, nightly only |
@@ -59,6 +59,16 @@ test pins the chain to each CPU so this cannot regress.
 
 Without KVM (e.g. inside the Lima VM): `VIMTO_DISABLE_KVM=true make ci-kernel KERNEL=5.15`.
 
+`TestVerifierStats` loads every program with `LogLevelStats` and prints processed insns and peak
+states. It fails above 70% of the 1M limit on every kernel, and on a >15% and >2,000-insn
+regression against `testdata/verifier/baseline.json` on the pinned kernels (5.15, 6.1, 6.6, 6.12);
+`7.0`, `stable` and the runner kernel move under the same label and get the ceiling only.
+Each leg uploads `verifier-<kernel>` (stats + violations as JSON); the `CI` job renders them as one
+program × kernel table in the run summary (`testdata/scripts/verifier-table.sh`).
+Refresh the baseline from a CI run with `make verifier-baseline-ci RUN=<run id>` (x86 numbers, preferred)
+or locally with `make verifier-baseline` (vimto on 5.15, 6.1, 6.6, 6.12).
+`TestVerifierGateRejectsBloat` loads an ~800k-insn bounded loop and asserts the gate rejects it.
+
 G5 runs on the runner kernel (≥ 6.8, BTF, tracepoints) because phase 1 needs no BPF LSM.
 Phase 2 LSM tests need `lsm=...,bpf` on the cmdline, which the runner can't set: move G5 to a
 [little-vm-helper](https://github.com/cilium/little-vm-helper) image then (CI-3.2).
@@ -73,10 +83,13 @@ Phase 2 LSM tests need `lsm=...,bpf` on the cmdline, which the runner can't set:
 .golangci.yml                 default linters, includes the integration tag
 .vimto.toml                   kernel VM config for G4
 bpf/deny.toml                 cargo-deny policy
-Makefile                      ci ci-hygiene ci-unit ci-contract ci-bpf ci-kernel ci-e2e ci-security
+Makefile                      ci ci-hygiene ci-unit ci-contract ci-bpf ci-kernel ci-e2e ci-security verifier-baseline verifier-baseline-ci
 pkg/fsm/btf_test.go           G3: ABI vs object BTF
 agent/internal/loader/object_test.go       G3: program contract + insn budget
 agent/internal/integration/chain_test.go   G4: chains in a child cgroup, asserts AG_AUDIT
+agent/internal/integration/verifier_test.go G4: verifier stats per program + budget gate
+testdata/verifier/baseline.json            G4: committed verifier cost per pinned kernel
+testdata/scripts/verifier-table.sh         G4: program × kernel verifier table for the run summary
 agent/internal/responder/*_test.go          G1: isolation — every mode, skip guards, mute, idempotency, retry, concurrency, report callback, NetworkPolicy spec (fake clientset, -race)
 console/backend/api/quarantine_test.go      G1: quarantine ingest + read API
 test/e2e/isolation_test.go                  G5: TestIsolation — quarantine label + deny-all NetworkPolicy on attackers, zero benign false positives, via the isolate overlay
