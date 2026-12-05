@@ -1,6 +1,15 @@
 import { describe, it, expect } from 'vitest'
 import { sectionOf, NAV } from './nav'
-import { isAlerting, sevKey, isKill, isDeny, actLabel, fmtBytes, fmtNum, clock, type Workload } from './api'
+import { isAlerting, sevKey, isKill, isDeny, actLabel, fmtBytes, fmtNum, clock, apiURL, type Workload } from './api'
+
+describe('apiURL', () => {
+  it('uses the page origin when no base is configured', () => {
+    expect(apiURL('/api/overview', '', 'https://console.example.com').toString()).toBe('https://console.example.com/api/overview')
+  })
+  it('keeps a configured base, including its path prefix', () => {
+    expect(apiURL('/api/overview', 'https://api.example.com/console/', 'https://x').toString()).toBe('https://api.example.com/console/api/overview')
+  })
+})
 
 describe('nav', () => {
   it('maps a leaf page to its owning section', () => {

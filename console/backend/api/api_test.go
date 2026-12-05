@@ -14,6 +14,26 @@ import (
 	"github.com/CosminMilica/ariguard/console/backend/store"
 )
 
+func TestCORSPreflightAllowsAuthorization(t *testing.T) {
+	srv := httptest.NewServer(api.CORS(http.NewServeMux()))
+	defer srv.Close()
+	req, _ := http.NewRequest(http.MethodOptions, srv.URL+"/api/mode", nil)
+	req.Header.Set("Origin", "http://example.test")
+	req.Header.Set("Access-Control-Request-Method", "POST")
+	req.Header.Set("Access-Control-Request-Headers", "authorization, content-type")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("preflight status %d", resp.StatusCode)
+	}
+	if h := resp.Header.Get("Access-Control-Allow-Headers"); !strings.Contains(h, "Authorization") {
+		t.Fatalf("Allow-Headers %q lacks Authorization", h)
+	}
+}
+
 func TestIngestAndRead(t *testing.T) {
 	db, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
 	if err != nil {
