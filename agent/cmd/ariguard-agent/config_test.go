@@ -37,7 +37,7 @@ func TestParseConfigAllFlags(t *testing.T) {
 		"--object", "o", "--bundle", "b", "--audit-out", "a.jsonl", "--kubeconfig", "kc",
 		"--enforce", "--deny", "--metrics-addr", ":9102", "--bpf-stats", "--sink-url", "http://c:8080",
 		"--isolate", "dryrun", "--isolate-fallback", "evict", "--policy-sync=false",
-		"--policy-pubkey", "k.pub", "--learn", "--learn-window", "3s")
+		"--policy-pubkey", "k.pub", "--learn", "--learn-window", "3s", "--telemetry", "ev.bpf.o")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +45,7 @@ func TestParseConfigAllFlags(t *testing.T) {
 		objectPath: "o", bundlePath: "b", auditOut: "a.jsonl", kubeconfig: "kc",
 		enforce: true, deny: true, metricsAddr: ":9102", bpfStats: true, sinkURL: "http://c:8080",
 		authToken: "from-env", isolate: responder.ModeDryRun, isolateFallback: responder.FallbackEvict,
-		policyPubkey: "k.pub", learn: true, learnWindow: 3 * time.Second,
+		policyPubkey: "k.pub", learn: true, learnWindow: 3 * time.Second, telemetry: "ev.bpf.o",
 	}
 	if c != want {
 		t.Errorf("got %+v, want %+v", c, want)

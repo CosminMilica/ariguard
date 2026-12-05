@@ -113,7 +113,7 @@ func run(log *slog.Logger) error {
 	out = con.writer(out)
 	node := sink.NodeName(os.Getenv)
 	pol.snk = con.snk
-	if err := rn.Start(ctx, con, pol); err != nil {
+	if err := rn.Start(ctx, &telemetryComponent{path: cfg.telemetry, log: log}, con, pol); err != nil {
 		return err
 	}
 

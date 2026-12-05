@@ -4,7 +4,6 @@ GO_ROOTS = ["agent", "pkg"]
 
 # Package dir (repo-relative) -> reason it may have no _test.go.
 GO_NO_TEST_ALLOWLIST = {
-    "agent/cmd/ariguard-agent": "main package: flag parsing and wiring only, logic lives in internal/*",
     "agent/cmd/ariguard-bench": "benchmark CLI: linux-only eBPF stats/load glue, run manually (Phase 4), not in unit CI",
     # TODO: add unit tests for the mitigator decision logic.
     "agent/internal/mitigator": "no tests yet; behaviour covered only by kind e2e (testdata)",
@@ -13,6 +12,7 @@ GO_NO_TEST_ALLOWLIST = {
     "agent/internal/metrics/metricmap": "linux-only eBPF map glue; exercised by ci-kernel/ci-e2e",
     "agent/internal/podsync/podmap": "linux-only eBPF map glue; exercised by ci-kernel/ci-e2e",
     "agent/internal/learn/learnring": "linux-only eBPF ring buffer glue (F11 learn-mode); exercised by ci-kernel/ci-e2e",
+    "agent/internal/telemetry/sensor": "linux-only telemetry object load/attach/ring glue; exercised by ci-kernel (TestEvExec)",
 }
 
 # Module stem under compiler/ariguard_compiler/ -> reason it may have no test.

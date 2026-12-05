@@ -27,6 +27,7 @@ type config struct {
 	policyPubkey    string
 	learn           bool
 	learnWindow     time.Duration
+	telemetry       string
 	k8s             k8sMode
 }
 
@@ -82,6 +83,7 @@ func parseConfig(fs *flag.FlagSet, args []string, getenv func(string) string) (c
 	fs.StringVar(&c.policyPubkey, "policy-pubkey", "", "path to an ed25519 public key file; when set, every policy bundle (the --bundle file and control-plane pushes) must carry a valid signature before it is applied (C2). Empty: no verification")
 	fs.BoolVar(&c.learn, "learn", false, "learn-mode: emit full-syscall traces from this node's pods to the console for novel-chain mining (F11; needs --sink-url). Adds a second program per hook and extra load; off by default")
 	fs.DurationVar(&c.learnWindow, "learn-window", 10*time.Second, "learn-mode: idle gap after which a per-process syscall trace is closed and posted")
+	fs.StringVar(&c.telemetry, "telemetry", "", "path to the ev_* telemetry object (bin/ariguard-ev.bpf.o); exec events go to stdout as JSON lines. Experimental (E0.3); a load failure only disables telemetry")
 	applyDev := func(*config) error { return nil }
 	if devFlags != nil {
 		applyDev = devFlags(fs)

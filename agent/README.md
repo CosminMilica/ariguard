@@ -38,6 +38,7 @@ It is a loader, map manager, and telemetry pump.
 | `pods.go` | Kubernetes: pod identity, `AG_PODS` kill-gate, isolation, pod-IP report |
 | `learn.go` | learn-mode (F11) |
 | `metrics.go` | Prometheus endpoint |
+| `telemetry_linux.go` | `ev_*` telemetry object (E0.3, experimental, `--telemetry`) |
 | `audit_linux.go` | audit stream (foreground; the agent stops when it returns) |
 
 Dev builds (`go build -tags dev`) add `--k8s=auto|off`. `off` runs without the Kubernetes

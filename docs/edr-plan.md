@@ -266,7 +266,7 @@ Exit: an analyst isolates a host, collects artifacts and releases it, all from t
 | D7 | Host isolation | nftables / `cgroup_skb` | nftables first |
 | D8 | Agent identity | own CA / SPIFFE (SPIRE) | own CA, SPIFFE-compatible ids |
 | D9 | Kernel floor | 5.15 version / feature probing | feature probing + coverage levels FULL / STANDARD / BASIC / UNSUPPORTED (admits RHEL 9) |
-| D10 | Kernel struct access | Aya + BTF rodata offsets / libbpf C for `ev_*` | decide after the E0 spike |
+| D10 | Kernel struct access | Aya + BTF rodata offsets / libbpf C for `ev_*` | Aya + BTF rodata offsets, direct loads on BTF contexts ([E0.3 spike](spikes/e0.3-ev-exec.md)) |
 | D11 | Bus | NATS JetStream / Kafka / none | JetStream; Kafka only above ~1M ev/s |
 | D12 | Process identity | pid + time / `process_key` | `H(boot_id, tgid, start_boottime)` |
 | D13 | Console auth | BFF session / SPA tokens | BFF with HttpOnly cookie |
