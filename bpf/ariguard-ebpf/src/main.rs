@@ -9,11 +9,12 @@
 use ariguard_common::{
     ArgvVal, AuditRecord, ConnDst, FsmKey, FsmState, HookBindings, LearnRecord, PathVal, Policy,
     Rule, Transition, ACTION_DENY, ACTION_KILL, ACTION_OBSERVE, ARG_ANY, ARG_EQ, ARG_LE, ARG_LEN,
-    ARG_MASK_ANY, ARG_MASK_NONE, HOOK_BPF, HOOK_CONNECT, HOOK_DUP2, HOOK_DUP3, HOOK_EXECVE,
-    HOOK_EXECVEAT, HOOK_FINIT_MODULE, HOOK_FSMOUNT, HOOK_INIT_MODULE, HOOK_MEMFD_CREATE,
-    HOOK_MOUNT, HOOK_MOVE_MOUNT, HOOK_OPENAT, HOOK_PTRACE, HOOK_SETNS, HOOK_UNSHARE, MAX_ARGS,
-    MAX_BINDINGS_PER_HOOK, MAX_RULES, MAX_TRACKED_WORKLOADS, MAX_TRANSITIONS, PATH_ANY, PATH_INET,
-    PATH_PREFIX, PATH_SUN_PREFIX, PATTERN_LEN, SCOPE_PROCESS, STATE_INITIAL,
+    ARG_MASK_ANY, ARG_MASK_NONE, EVENT_UNREADABLE, HOOK_BPF, HOOK_CONNECT, HOOK_DUP2, HOOK_DUP3,
+    HOOK_EXECVE, HOOK_EXECVEAT, HOOK_FINIT_MODULE, HOOK_FSMOUNT, HOOK_INIT_MODULE,
+    HOOK_MEMFD_CREATE, HOOK_MOUNT, HOOK_MOVE_MOUNT, HOOK_OPENAT, HOOK_PTRACE, HOOK_SETNS,
+    HOOK_UNSHARE, MAX_ARGS, MAX_BINDINGS_PER_HOOK, MAX_RULES, MAX_TRACKED_WORKLOADS,
+    MAX_TRANSITIONS, PATH_ANY, PATH_INET, PATH_PREFIX, PATH_SUN_PREFIX, PATTERN_LEN, RULE_NONE,
+    SCOPE_PROCESS, STATE_INITIAL,
 };
 use aya_ebpf::{
     btf_maps::{Array, LruHashMap, PerCpuArray, RingBuf},
@@ -57,12 +58,14 @@ const EPERM: i32 = 1;
 // on a reused tid is never refused on an old decision.
 const DENY_TOKEN_TTL_NS: u64 = 1_000_000_000;
 
-// AG_METRICS per-CPU counters; indices mirror pkg/fsm (events, kills, audit_dropped, denies).
-const NUM_METRICS: usize = 4;
+// AG_METRICS per-CPU counters; indices mirror pkg/fsm (events, kills, audit_dropped, denies,
+// read_failed).
+const NUM_METRICS: usize = 5;
 const METRIC_EVENTS: u32 = 0;
 const METRIC_KILLS: u32 = 1;
 const METRIC_AUDIT_DROPPED: u32 = 2;
 const METRIC_DENIES: u32 = 3;
+const METRIC_READ_FAILED: u32 = 4;
 
 #[btf_map]
 static AG_POLICY: Array<Policy, 1> = Array::new();
@@ -222,6 +225,7 @@ pub fn trace_fork(ctx: TracePointContext) -> u32 {
 
 #[tracepoint(category = "syscalls", name = "sys_enter_openat")]
 pub fn sw_openat(ctx: TracePointContext) -> u32 {
+    check_readable(&ctx, HOOK_OPENAT, 1, 0); // openat(dirfd, pathname, ...)
     handle(&ctx, HOOK_OPENAT)
 }
 
@@ -237,12 +241,13 @@ pub fn sw_unshare(ctx: TracePointContext) -> u32 {
 
 #[tracepoint(category = "syscalls", name = "sys_enter_mount")]
 pub fn sw_mount(ctx: TracePointContext) -> u32 {
+    check_readable(&ctx, HOOK_MOUNT, 1, 0); // mount(source, target, ...): rules match the target
     handle(&ctx, HOOK_MOUNT)
 }
 
 #[tracepoint(category = "syscalls", name = "sys_enter_execve")]
 pub fn sw_execve(ctx: TracePointContext) -> u32 {
-    stash_path(&ctx, 0); // execve(filename, argv, envp): filename is arg0
+    stash_path(&ctx, HOOK_EXECVE, 0); // execve(filename, argv, envp): filename is arg0
     handle(&ctx, HOOK_EXECVE)
 }
 
@@ -268,6 +273,7 @@ pub fn sw_connect(ctx: TracePointContext) -> u32 {
         let tgid = (bpf_get_current_pid_tgid() >> 32) as u32;
         let _ = AG_CONNDST.insert(&tgid, &ConnDst { ip, port, _pad: 0 }, 0);
     }
+    check_readable(&ctx, HOOK_CONNECT, 1, SUN_PATH_OFF); // connect(fd, addr, len): sun_path
     handle(&ctx, HOOK_CONNECT)
 }
 
@@ -283,13 +289,13 @@ pub fn sw_dup3(ctx: TracePointContext) -> u32 {
 
 #[tracepoint(category = "syscalls", name = "sys_enter_memfd_create")]
 pub fn sw_memfd_create(ctx: TracePointContext) -> u32 {
-    stash_path(&ctx, 0); // memfd_create(name, flags): name is arg0
+    stash_path(&ctx, HOOK_MEMFD_CREATE, 0); // memfd_create(name, flags): name is arg0
     handle(&ctx, HOOK_MEMFD_CREATE)
 }
 
 #[tracepoint(category = "syscalls", name = "sys_enter_execveat")]
 pub fn sw_execveat(ctx: TracePointContext) -> u32 {
-    stash_path(&ctx, 1); // execveat(dirfd, pathname, argv, envp, flags): pathname is arg1
+    stash_path(&ctx, HOOK_EXECVEAT, 1); // execveat(dirfd, pathname, argv, envp, flags): pathname is arg1
     handle(&ctx, HOOK_EXECVEAT)
 }
 
@@ -723,7 +729,7 @@ fn handle(ctx: &TracePointContext, hook: u32) -> u32 {
 // shared handler, which is already at the 5.15 verifier's complexity limit. openat is deliberately
 // excluded: it is the hot path, and a per-openat user read would regress the detector's overhead.
 #[inline(always)]
-fn stash_path(ctx: &TracePointContext, path_arg: u32) {
+fn stash_path(ctx: &TracePointContext, hook: u32, path_arg: u32) {
     let Some(ptr) = read_arg(ctx, path_arg) else {
         return;
     };
@@ -737,7 +743,10 @@ fn stash_path(ctx: &TracePointContext, path_arg: u32) {
     };
     let len = match unsafe { bpf_probe_read_user_str_bytes(ptr as *const u8, &mut pv.buf) } {
         Ok(s) => s.len(),
-        Err(_) => return,
+        Err(_) => {
+            audit_unreadable(hook);
+            return;
+        }
     };
     if len == 0 {
         return;
@@ -782,6 +791,61 @@ fn stash_argv(ctx: &TracePointContext, argv_arg: u32) {
     v.argc = n;
     let tgid = (bpf_get_current_pid_tgid() >> 32) as u32;
     let _ = AG_ARGV.insert(&tgid, &v, 0);
+}
+
+// S.1: a path argument the program cannot read (a page not faulted in yet, a bad pointer) makes
+// every path predicate on the hook miss while the syscall itself still reads it. Checked here, in
+// the hook wrapper, with the same read handle() does, so the shared handler stays unchanged. Cost:
+// a second path read per call on hooks with bindings (openat included) until S.2 moves the check.
+// `off` is SUN_PATH_OFF for a sockaddr_un.
+#[inline(always)]
+fn check_readable(ctx: &TracePointContext, hook: u32, path_arg: u32, off: u64) {
+    match AG_BINDINGS.get_ptr(hook) {
+        Some(hb) if unsafe { (*hb).count } != 0 => {}
+        _ => return,
+    }
+    let Some(ptr) = read_arg(ctx, path_arg) else {
+        return;
+    };
+    if ptr == 0 {
+        return;
+    }
+    let Some(buf) = AG_SCRATCH.get_ptr_mut(0) else {
+        return;
+    };
+    if unsafe { bpf_probe_read_user_str_bytes((ptr + off) as *const u8, &mut *buf) }.is_err() {
+        audit_unreadable(hook);
+    }
+}
+
+// Audits a syscall whose path or sockaddr could not be read (S.1): event EVENT_UNREADABLE, no rule.
+// Host processes (root cgroup) are skipped, as in handle().
+#[inline(never)]
+fn audit_unreadable(hook: u32) {
+    let cgroup_id = unsafe { bpf_get_current_cgroup_id() };
+    if cgroup_id == ROOT_CGROUP_ID {
+        return;
+    }
+    bump_metric(METRIC_READ_FAILED);
+    if let Some(mut entry) = AG_AUDIT.reserve(0) {
+        let comm = bpf_get_current_comm().unwrap_or([0u8; 16]);
+        entry.write(AuditRecord {
+            cgroup_id,
+            ts_ns: unsafe { bpf_ktime_get_ns() },
+            pid: (bpf_get_current_pid_tgid() >> 32) as u32,
+            hook,
+            rule: RULE_NONE,
+            event: EVENT_UNREADABLE,
+            from_state: STATE_INITIAL,
+            to_state: STATE_INITIAL,
+            action: ACTION_OBSERVE,
+            enforced: 0,
+            comm,
+        });
+        entry.submit(0);
+    } else {
+        bump_metric(METRIC_AUDIT_DROPPED);
+    }
 }
 
 #[cfg(not(test))]

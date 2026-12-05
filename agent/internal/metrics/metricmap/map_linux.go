@@ -45,6 +45,7 @@ func (r Reader) Read() (metrics.Counters, error) {
 		Kills:        out[fsm.MetricKills],
 		Denies:       out[fsm.MetricDenies],
 		AuditDropped: out[fsm.MetricAuditDropped],
+		ReadFailed:   out[fsm.MetricReadFailed],
 	}, nil
 }
 

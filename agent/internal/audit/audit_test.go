@@ -84,6 +84,16 @@ func line(t *testing.T, r fsm.AuditRecord, m *fsm.Meta, pod podmeta.Info) string
 	return buf.String()
 }
 
+func TestUnreadableEvent(t *testing.T) {
+	r, _ := Decode(sample())
+	r.Rule, r.Event, r.FromState, r.ToState = fsm.RuleNone, fsm.EventUnreadable, 0, 0
+	m := meta()
+	e := NewEvent(r, &m, podmeta.Info{})
+	if e.Event != EventUnreadable || e.From != "" || e.To != "" || e.Rule != "" || e.Hook != "openat" {
+		t.Errorf("unreadable record decoded as %+v", e)
+	}
+}
+
 func TestWriteLine(t *testing.T) {
 	r, _ := Decode(sample())
 	m := meta()

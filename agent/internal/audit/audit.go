@@ -164,8 +164,17 @@ func NewEvent(r fsm.AuditRecord, meta *fsm.Meta, pod podmeta.Info) Event {
 		e.From = name(rm.States, r.FromState)
 		e.To = name(rm.States, r.ToState)
 	}
+	if r.Event == fsm.EventUnreadable {
+		e.Event, e.From, e.To = EventUnreadable, "", ""
+		if r.Rule == fsm.RuleNone {
+			e.Rule = ""
+		}
+	}
 	return e
 }
+
+// EventUnreadable names an audit event whose path or sockaddr could not be read (S.1).
+const EventUnreadable = "unreadable"
 
 // ConnDstFields decodes an AG_CONNDST value (B3) into a dotted IPv4 string and host-order port.
 // The kernel stores the network-order sockaddr bytes verbatim, so the four octets sit in IP

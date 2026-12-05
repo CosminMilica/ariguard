@@ -119,6 +119,13 @@ func runSteps(steps []string) {
 			}
 		case "connect-unix": // connect-unix:/sun/path -> HookConnect to that sun_path
 			connectUnix(arg)
+		case "openat-unfaulted": // openat-unfaulted:/path -> HookOpenat, path in a page not faulted in yet
+			p := unfaultedBytes(append([]byte(arg), 0))
+			atFDCWD := unix.AT_FDCWD
+			_, _, errno := unix.Syscall6(unix.SYS_OPENAT, uintptr(atFDCWD), p, unix.O_RDONLY, 0, 0, 0)
+			kernelRead(errno)
+		case "connect-unfaulted": // connect-unfaulted:/sun/path -> HookConnect, sockaddr_un not faulted in
+			connectUnfaulted(arg)
 		case "unshare": // unshare:0x<hex> -> HookUnshare with those clone flags
 			_ = unix.Unshare(int(parseNum(arg)))
 		case "execveat": // -> HookExecveat; best-effort, the call itself may fail
@@ -168,6 +175,47 @@ func connectUnix(path string) {
 	}
 	_ = unix.Connect(fd, &unix.SockaddrUnix{Name: path})
 	_ = unix.Close(fd)
+}
+
+// unfaultedBytes writes b to a temp file and maps it without touching the mapping, so the page has
+// no PTE yet: an eBPF read of it fails (page faults are disabled there), while the syscall itself
+// faults it in and reads b. Returns the address of b.
+func unfaultedBytes(b []byte) uintptr {
+	f, err := os.CreateTemp("", "ariguard-unfaulted-*")
+	if err != nil {
+		os.Exit(3)
+	}
+	defer func() { _ = os.Remove(f.Name()); _ = f.Close() }()
+	if _, err := f.Write(b); err != nil {
+		os.Exit(3)
+	}
+	m, err := unix.Mmap(int(f.Fd()), 0, os.Getpagesize(), unix.PROT_READ, unix.MAP_PRIVATE)
+	if err != nil {
+		os.Exit(3)
+	}
+	return uintptr(unsafe.Pointer(unsafe.SliceData(m)))
+}
+
+// connectUnfaulted issues an AF_UNIX connect whose sockaddr_un lives in an unfaulted page.
+func connectUnfaulted(path string) {
+	fd, err := unix.Socket(unix.AF_UNIX, unix.SOCK_STREAM, 0)
+	if err != nil {
+		return
+	}
+	sa := append([]byte{unix.AF_UNIX, 0}, path...)
+	sa = append(sa, 0)
+	_, _, errno := unix.Syscall(unix.SYS_CONNECT, uintptr(fd), unfaultedBytes(sa), uintptr(len(sa)))
+	_ = unix.Close(fd)
+	kernelRead(errno)
+}
+
+// kernelRead fails the step (exit 2) when the kernel could not read the unfaulted argument either,
+// which would make the step prove nothing.
+func kernelRead(errno unix.Errno) {
+	if errno == unix.EFAULT {
+		fmt.Fprintln(os.Stderr, "kernel got EFAULT on the unfaulted argument")
+		os.Exit(2)
+	}
 }
 
 // parseNum parses a decimal or 0x-prefixed step argument; an empty or

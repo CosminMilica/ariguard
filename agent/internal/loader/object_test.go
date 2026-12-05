@@ -20,8 +20,10 @@ import (
 // program (+~40, now 621); the lsm_* deny programs are ~164. B3 + the PATH_INET
 // predicate add the connect-dst read to sw_connect (AG_CONNDST insert, and again in
 // the inlined PATH_INET match), pushing it to ~696 — connect-only, still tiny for the
-// verifier (the kernel matrix 5.15→stable is the real gate).
-const maxInstructions = 720
+// verifier (the kernel matrix 5.15→stable is the real gate). S.1 links the unreadable-path audit
+// subprogram into the path hooks (openat, mount, connect, execve(at), memfd_create), ~854 at most;
+// verifier cost is unchanged because handle() is untouched.
+const maxInstructions = 880
 
 func loadSpec(t *testing.T) *ebpf.CollectionSpec {
 	t.Helper()
