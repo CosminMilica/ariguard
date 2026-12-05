@@ -2,7 +2,7 @@ apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: ariguard-agent
-  namespace: {{ .Values.namespace }}
+  namespace: {{ include "ariguard.agentNamespace" . }}
   labels:
     {{- include "ariguard.labels" . | nindent 4 }}
 ---
@@ -53,4 +53,4 @@ roleRef:
 subjects:
   - kind: ServiceAccount
     name: ariguard-agent
-    namespace: {{ .Values.namespace }}
+    namespace: {{ include "ariguard.agentNamespace" . }}

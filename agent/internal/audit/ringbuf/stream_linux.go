@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"os"
+	"time"
 
 	"github.com/cilium/ebpf"
 	cringbuf "github.com/cilium/ebpf/ringbuf"
@@ -20,8 +22,9 @@ import (
 // Stream reads AG_AUDIT and writes one JSON line per record to w until ctx is done.
 // Names are read per record, so a reload takes effect on the next line; pods may be nil.
 // markThreat, if non-nil, is called with the cgroup of every non-observe event so learn-mode can
-// label that cgroup's traces as attack (F11).
-func Stream(ctx context.Context, m, ppid, conndst, path, argv *ebpf.Map, w io.Writer, names *audit.Names, pods audit.Pods, reactor audit.Reactor, markThreat func(cgroup uint64), log *slog.Logger) error {
+// label that cgroup's traces as attack (F11). beat, if non-nil, is called at least once a second
+// while the drain runs, events or not (liveness probe).
+func Stream(ctx context.Context, m, ppid, conndst, path, argv *ebpf.Map, w io.Writer, names *audit.Names, pods audit.Pods, reactor audit.Reactor, markThreat func(cgroup uint64), beat func(), log *slog.Logger) error {
 	rd, err := cringbuf.NewReader(m)
 	if err != nil {
 		return fmt.Errorf("open audit ring buffer: %w", err)
@@ -31,7 +34,14 @@ func Stream(ctx context.Context, m, ppid, conndst, path, argv *ebpf.Map, w io.Wr
 	defer func() { _ = rd.Close() }()
 
 	for {
+		if beat != nil {
+			beat()
+			rd.SetDeadline(time.Now().Add(time.Second))
+		}
 		rec, err := rd.Read()
+		if errors.Is(err, os.ErrDeadlineExceeded) {
+			continue
+		}
 		if err != nil {
 			if errors.Is(err, cringbuf.ErrClosed) {
 				return nil

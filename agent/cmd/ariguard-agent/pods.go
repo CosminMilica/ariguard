@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"log/slog"
+	"strings"
 	"time"
 
 	"k8s.io/client-go/kubernetes"
@@ -36,6 +37,7 @@ type podsComponent struct {
 
 	isolate         responder.Mode
 	isolateFallback responder.Fallback
+	protectedNS     string
 	gate            podsync.PodSet // AG_PODS
 	con             *consoleComponent
 	node            string
@@ -58,7 +60,7 @@ func newPods(cfg config, node string, con *consoleComponent, gate podsync.PodSet
 	}
 	return &podsComponent{
 		enabled: enabled, client: client, resolver: podmeta.New(podmeta.DefaultCgroupRoot, client, node, log),
-		isolate: cfg.isolate, isolateFallback: cfg.isolateFallback,
+		isolate: cfg.isolate, isolateFallback: cfg.isolateFallback, protectedNS: cfg.protectedNS,
 		gate: gate, con: con, node: node, track: track, log: log,
 	}
 }
@@ -79,6 +81,7 @@ func (p *podsComponent) Start(ctx context.Context) error {
 	}, func(ns, pod string) {
 		snk.Release(context.Background(), ns, pod)
 	}, p.log)
+	p.reactor.Protect(strings.Split(p.protectedNS, ",")...)
 	if p.reactor != nil {
 		p.log.Info("autonomous workload isolation enabled", "mode", p.isolate.String(), "fallback", p.isolateFallback.String())
 		go p.reactor.ReleaseLoop(ctx, muteInterval)

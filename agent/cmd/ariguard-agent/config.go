@@ -28,6 +28,7 @@ type config struct {
 	learn           bool
 	learnWindow     time.Duration
 	telemetry       string
+	protectedNS     string // comma-separated
 	k8s             k8sMode
 }
 
@@ -84,6 +85,7 @@ func parseConfig(fs *flag.FlagSet, args []string, getenv func(string) string) (c
 	fs.BoolVar(&c.learn, "learn", false, "learn-mode: emit full-syscall traces from this node's pods to the console for novel-chain mining (F11; needs --sink-url). Adds a second program per hook and extra load; off by default")
 	fs.DurationVar(&c.learnWindow, "learn-window", 10*time.Second, "learn-mode: idle gap after which a per-process syscall trace is closed and posted")
 	fs.StringVar(&c.telemetry, "telemetry", "", "path to the ev_* telemetry object (bin/ariguard-ev.bpf.o); exec events go to stdout as JSON lines. Experimental (E0.3); a load failure only disables telemetry")
+	fs.StringVar(&c.protectedNS, "protected-namespaces", "ariguard-system", "comma-separated namespaces autonomous isolation never touches (AriGuard's own), in addition to kube-system, kube-public and kube-node-lease")
 	applyDev := func(*config) error { return nil }
 	if devFlags != nil {
 		applyDev = devFlags(fs)

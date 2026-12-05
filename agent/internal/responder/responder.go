@@ -93,13 +93,9 @@ const (
 	apiTimeout      = 10 * time.Second
 )
 
-// systemNamespaces are never auto-isolated (the node's own control plane and AriGuard itself).
-var systemNamespaces = map[string]bool{
-	"kube-system":     true,
-	"kube-public":     true,
-	"kube-node-lease": true,
-	"ariguard-system": true,
-}
+// kubeNamespaces are never auto-isolated (the node's own control plane); AriGuard's own namespaces
+// are added with Protect.
+var kubeNamespaces = []string{"kube-system", "kube-public", "kube-node-lease"}
 
 // Responder isolates pods on confirmed terminal mitigations. Safe for concurrent use.
 type Responder struct {
@@ -111,6 +107,8 @@ type Responder struct {
 	report    func(ns, pod, rule, mode string) // optional: notify the console of a quarantine
 	release   func(ns, pod string)             // optional: notify the console of a release
 	log       *slog.Logger
+
+	protected map[string]bool // never auto-isolated
 
 	mu   sync.Mutex
 	seen map[string]bool // namespace/pod already quarantined (idempotent)
@@ -124,7 +122,21 @@ func New(client kubernetes.Interface, mode Mode, fallback Fallback, muted func(s
 	if mode == ModeOff || client == nil {
 		return nil
 	}
-	return &Responder{client: client, mode: mode, fallback: fallback, muted: muted, observeNs: observeNs, report: report, release: release, log: log, seen: map[string]bool{}}
+	r := &Responder{client: client, mode: mode, fallback: fallback, muted: muted, observeNs: observeNs, report: report, release: release, log: log, protected: map[string]bool{}, seen: map[string]bool{}}
+	r.Protect(kubeNamespaces...)
+	return r
+}
+
+// Protect adds namespaces that are never auto-isolated (AriGuard's own). Call before React.
+func (r *Responder) Protect(namespaces ...string) {
+	if r == nil {
+		return
+	}
+	for _, ns := range namespaces {
+		if ns = strings.TrimSpace(ns); ns != "" {
+			r.protected[ns] = true
+		}
+	}
 }
 
 // isMuted reports whether the "namespace/pod" workload is muted (C4: mutes are namespace-scoped, so
@@ -143,7 +155,7 @@ func (r *Responder) React(ctx context.Context, e audit.Event) {
 	if !e.Enforced || (e.Action != "kill" && e.Action != "deny") {
 		return
 	}
-	if e.Pod == "" || e.Namespace == "" || systemNamespaces[e.Namespace] {
+	if e.Pod == "" || e.Namespace == "" || r.protected[e.Namespace] {
 		return
 	}
 	if r.isMuted(e.Namespace, e.Pod) || r.isObserved(e.Namespace) {

@@ -22,6 +22,7 @@ type auditStream struct {
 	pods       audit.Pods
 	reactor    audit.Reactor
 	markThreat func(cgroup uint64)
+	beat       func()
 	log        *slog.Logger
 }
 
@@ -29,5 +30,5 @@ type auditStream struct {
 func (a auditStream) Run(ctx context.Context) error {
 	a.log.Info("streaming audit", "out", a.outPath)
 	m := a.obj.Maps
-	return ringbuf.Stream(ctx, m.Audit, m.Ppid, m.ConnDst, m.Path, m.Argv, a.out, a.names, a.pods, a.reactor, a.markThreat, a.log)
+	return ringbuf.Stream(ctx, m.Audit, m.Ppid, m.ConnDst, m.Path, m.Argv, a.out, a.names, a.pods, a.reactor, a.markThreat, a.beat, a.log)
 }

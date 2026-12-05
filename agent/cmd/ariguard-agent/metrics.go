@@ -11,6 +11,7 @@ import (
 type metricsComponent struct {
 	addr   string
 	reader metrics.Reader
+	health *metrics.Health // /healthz and /readyz; nil serves /metrics only
 	track  func(func())
 	log    *slog.Logger
 }
@@ -22,7 +23,7 @@ func (m *metricsComponent) Start(ctx context.Context) error {
 	}
 	m.track(func() {
 		m.log.Info("serving metrics", "addr", m.addr)
-		if err := metrics.Serve(ctx, m.addr, m.reader); err != nil {
+		if err := metrics.Serve(ctx, m.addr, m.reader, m.health); err != nil {
 			// A metrics-endpoint failure must not shut down the whole agent (M7): losing
 			// observability is not a reason to stop detection/enforcement. Log and carry on;
 			// the other workers (and the kernel dataplane) keep running.

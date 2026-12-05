@@ -141,18 +141,23 @@ func FormatPrograms(ps []ProgramStat) string {
 	return b.String()
 }
 
-// Serve serves /metrics on addr until ctx is done, then shuts down gracefully.
-func Serve(ctx context.Context, addr string, r Reader) error {
+// Serve serves /metrics, and /healthz and /readyz from h when non-nil, on addr until ctx is done, then shuts
+// down gracefully.
+func Serve(ctx context.Context, addr string, r Reader, h *Health) error {
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		return err
 	}
-	return serve(ctx, ln, r)
+	return serve(ctx, ln, r, h)
 }
 
-func serve(ctx context.Context, ln net.Listener, r Reader) error {
+func serve(ctx context.Context, ln net.Listener, r Reader, h *Health) error {
 	mux := http.NewServeMux()
 	mux.Handle("/metrics", Handler(r))
+	if h != nil {
+		mux.Handle("/healthz", probe(h.Live))
+		mux.Handle("/readyz", probe(h.Ready))
+	}
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	done := make(chan struct{})
 	go func() {

@@ -6,31 +6,36 @@ loads the eBPF engine + rules into each node's kernel) and, optionally, the
 
 ## Prerequisites
 - Kubernetes ≥ 1.25, nodes on Linux kernel ≥ 5.7 with BTF (`/sys/kernel/btf/vmlinux`).
-- The agent runs `privileged` with `hostPID` and host mounts (`/sys/fs/bpf`,
-  `/sys/kernel/tracing`, `/sys/kernel/debug`, `/sys/fs/cgroup`) — it needs a
-  PodSecurity `privileged` namespace (the chart labels it).
+- The agent runs `privileged` with `hostPID` and host mounts (`/sys/kernel/tracing`,
+  `/sys/fs/cgroup`) in its own namespace, `ariguard-agent`, which the chart creates with
+  the PodSecurity `privileged` labels.
+- The console and rulegen run in the release namespace and pass PodSecurity `restricted`
+  (non-root, no capabilities, read-only root filesystem).
 - Public images on `ghcr.io/cosminmilica` (or override `image.registry`).
 
 ## Install
 
 ```sh
-helm upgrade --install ariguard deploy/helm/ariguard -n ariguard-system --create-namespace
+helm upgrade --install ariguard deploy/helm/ariguard -n ariguard --create-namespace
+kubectl label ns ariguard pod-security.kubernetes.io/enforce=restricted   # optional, recommended
 ```
 
-> The agent is `privileged`. On a cluster that enforces PodSecurity, label the
-> namespace first: `kubectl label ns ariguard-system pod-security.kubernetes.io/enforce=privileged`.
+| Namespace | Holds | PodSecurity |
+|---|---|---|
+| `ariguard-agent` (`agentNamespace.name`) | agent DaemonSet, ServiceAccount, auth Secret copy, policy key | `privileged`, labeled by the chart |
+| release namespace (`-n`) | console, PVC, rulegen | `restricted`-compliant; Helm cannot label it, see above |
 
 Agent-only (no console):
 
 ```sh
-helm upgrade --install ariguard deploy/helm/ariguard -n ariguard-system \
+helm upgrade --install ariguard deploy/helm/ariguard -n ariguard \
   --set console.enabled=false
 ```
 
 Detect mode (observe, no kill):
 
 ```sh
-helm upgrade --install ariguard deploy/helm/ariguard -n ariguard-system \
+helm upgrade --install ariguard deploy/helm/ariguard -n ariguard \
   --set agent.enforce=false
 ```
 
@@ -38,11 +43,11 @@ helm upgrade --install ariguard deploy/helm/ariguard -n ariguard-system \
 
 ```sh
 # default (expose: none) — port-forward:
-kubectl -n ariguard-system port-forward svc/ariguard-console-frontend 8080:80
+kubectl -n ariguard port-forward svc/ariguard-console-frontend 8080:80
 # then open http://localhost:8080
 
 # or expose it directly:
-helm upgrade --install ariguard deploy/helm/ariguard -n ariguard-system \
+helm upgrade --install ariguard deploy/helm/ariguard -n ariguard \
   --set console.expose=nodePort           # NodePort on the frontend
 # or
   --set console.expose=ingress --set console.ingress.host=ariguard.example.com
@@ -63,7 +68,10 @@ helm upgrade --install ariguard deploy/helm/ariguard -n ariguard-system \
 | `agent.isolateFallback` | `"off"` | `off` \| `evict` → appends `--isolate-fallback=<mode>`; `evict` deletes a quarantined pod to cut its network on CNIs that ignore NetworkPolicy (e.g. kindnet). Destructive; only with `isolate: on` |
 | `agent.sinkUrl` | `""` | where the agent pushes audit; empty + console on → the console backend svc |
 | `agent.policySync` | `true` | poll the console for a newer policy bundle and hot-swap it without an image rebuild (control plane, F7); needs a sink URL. `false` appends `--policy-sync=false` to pin the baked-in bundle |
-| `agent.resources` | small requests | agent container resources |
+| `agent.resources` | `100m`/`256Mi` requests, `512Mi` memory limit | agent container resources (no CPU limit) |
+| `agent.priorityClass.{create,name,value}` | `true`, `ariguard-agent`, `1000000000` | own PriorityClass so the agent is scheduled ahead of workloads |
+| `agent.maxUnavailable`, `agent.minReadySeconds` | `10%`, `30` | DaemonSet rollout pace |
+| `agent.affinity` | Linux, not Fargate, not virtual-kubelet | node affinity for the DaemonSet |
 | `console.enabled` | `true` | deploy the console (false = agent only) |
 | `console.backend.image` | `ariguard-console-backend` | backend image name |
 | `console.frontend.image` | `ariguard-console-frontend` | frontend image name |
@@ -72,13 +80,17 @@ helm upgrade --install ariguard deploy/helm/ariguard -n ariguard-system \
 | `console.expose` | `none` | `none` \| `nodePort` \| `ingress` |
 | `console.nodePort.port` | — | pin a NodePort when `expose=nodePort` |
 | `console.ingress.{host,className,annotations,tls}` | `ariguard.local` | Ingress settings when `expose=ingress` |
-| `namespace` | `ariguard-system` | install namespace |
+| `agentNamespace.name` | `ariguard-agent` | agent namespace |
+| `agentNamespace.create` | `true` | template it with the PodSecurity `privileged` labels |
 
 ## What gets created
 - `ServiceAccount`, `ClusterRole` (+binding): pod list/watch, plus (for the
   responder) pods get/patch and `networking.k8s.io` networkpolicies
   get/list/create/update.
+- `Namespace` `ariguard-agent` and `PriorityClass` `ariguard-agent`.
 - `DaemonSet` `ariguard-agent` (privileged; loads the baked-in BPF object + policy).
+  Probes: startup and liveness on `/healthz` (audit drain alive), readiness on `/readyz`
+  (BPF programs attached too), all on the metrics port 9102.
 - When `console.enabled`: `ariguard-console-backend` (Deployment + Service + PVC)
   and `ariguard-console-frontend` (Deployment + Service), plus a NodePort/Ingress
   when `console.expose` is set.
@@ -86,8 +98,18 @@ helm upgrade --install ariguard deploy/helm/ariguard -n ariguard-system \
 ## Upgrade / uninstall
 
 ```sh
-helm upgrade ariguard deploy/helm/ariguard -n ariguard-system --set agent.enforce=true
-helm uninstall ariguard -n ariguard-system
+helm upgrade ariguard deploy/helm/ariguard -n ariguard --set agent.enforce=true
+helm uninstall ariguard -n ariguard
+```
+
+### Upgrading from a release in `ariguard-system`
+
+Keep `-n ariguard-system`: the console and its PVC stay there and only the agent moves to
+`ariguard-agent`. The console now runs as uid 65532; on storage that ignores `fsGroup`
+(hostPath, kind's local-path), make the existing database writable once before upgrading:
+
+```sh
+kubectl -n ariguard-system exec deploy/ariguard-console-backend -- chown -R 65532:65532 /data
 ```
 
 ## Notes

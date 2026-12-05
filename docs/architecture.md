@@ -249,7 +249,8 @@ gap with no new kernel work: it is pure agent/control-plane (see
   the pod running for investigation (isolate-don't-destroy).
 - **Gating + safety.** `--isolate=off|dryrun|on`; `dryrun` labels only, no NetworkPolicy. It is
   idempotent (a pod is quarantined once), never isolates system namespaces (`kube-system`,
-  `kube-public`, `kube-node-lease`, `ariguard-system`), and honors muted pods — the same allowlist
+  `kube-public`, `kube-node-lease`, plus AriGuard's own from `--protected-namespaces`, default
+  `ariguard-system`; the chart passes the agent and console namespaces), and honors muted pods — the same allowlist
   spirit as the F2 pod-gating.
 - **Wiring + reporting.** The agent gets a `--isolate` flag; each quarantine is reported to the
   console via `POST /api/v1/quarantine`.

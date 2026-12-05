@@ -206,12 +206,14 @@ func TestReactSkips(t *testing.T) {
 		{"not enforced", audit.Event{Namespace: "ariguard-eval", Pod: "a", Action: "kill", Enforced: false}},
 		{"observe action", audit.Event{Namespace: "ariguard-eval", Pod: "a", Action: "observe", Enforced: true}},
 		{"system namespace", kill("kube-system", "a")},
+		{"protected namespace", kill("ariguard-agent", "a")},
 		{"empty pod", kill("ariguard-eval", "")},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			c := fake.NewSimpleClientset(newPod(tc.ev.Namespace, "a"))
 			r := New(c, ModeOn, FallbackOff, nil, nil, nil, nil, quiet)
+			r.Protect("ariguard", " ariguard-agent", "")
 			r.React(context.Background(), tc.ev)
 			time.Sleep(100 * time.Millisecond)
 			if p, err := c.CoreV1().Pods(tc.ev.Namespace).Get(context.Background(), "a", metav1.GetOptions{}); err == nil && p.Labels[QuarantineLabel] != "" {

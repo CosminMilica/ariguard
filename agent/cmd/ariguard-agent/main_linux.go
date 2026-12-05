@@ -22,6 +22,7 @@ import (
 	"github.com/CosminMilica/ariguard/agent/internal/learn"
 	"github.com/CosminMilica/ariguard/agent/internal/learn/learnring"
 	"github.com/CosminMilica/ariguard/agent/internal/loader"
+	"github.com/CosminMilica/ariguard/agent/internal/metrics"
 	"github.com/CosminMilica/ariguard/agent/internal/metrics/metricmap"
 	"github.com/CosminMilica/ariguard/agent/internal/podmeta"
 	"github.com/CosminMilica/ariguard/agent/internal/podsync/podmap"
@@ -83,6 +84,8 @@ func run(log *slog.Logger) error {
 	if err := obj.Attach(); err != nil {
 		return err
 	}
+	health := metrics.NewHealth()
+	health.SetAttached(obj.HooksAttached())
 
 	var progs map[string]*ebpf.Program
 	if cfg.bpfStats {
@@ -118,7 +121,7 @@ func run(log *slog.Logger) error {
 	}
 
 	pods := newPods(cfg, node, con, podmap.Map{M: obj.Maps.Pods}, podmeta.NewClient, rn.Go, log)
-	met := &metricsComponent{addr: cfg.metricsAddr, track: rn.Go, log: log, reader: metricmap.Reader{
+	met := &metricsComponent{addr: cfg.metricsAddr, health: health, track: rn.Go, log: log, reader: metricmap.Reader{
 		M: obj.Maps.Metrics, Pods: obj.Maps.Pods, State: obj.Maps.State,
 		Names: &names, Resolver: pods.resolver, Node: node, Progs: progs,
 	}}
@@ -136,7 +139,7 @@ func run(log *slog.Logger) error {
 
 	err = auditStream{
 		obj: obj, out: out, outPath: cfg.auditOut, names: &names, pods: pods.resolver,
-		reactor: pods.reactor, markThreat: lrn.markThreat(), log: log,
+		reactor: pods.reactor, markThreat: lrn.markThreat(), beat: health.Beat, log: log,
 	}.Run(ctx)
 	stop()
 	return err

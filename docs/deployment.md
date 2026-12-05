@@ -34,8 +34,8 @@ chart and the `deploy/k8s/base/rbac.yaml` base already grant. Policy can be hot-
 [deploy/helm/ariguard](../deploy/helm/ariguard/README.md).
 
 ```sh
-helm upgrade --install ariguard deploy/helm/ariguard -n ariguard-system --create-namespace
-kubectl -n ariguard-system port-forward svc/ariguard-console-frontend 8080:80   # open http://localhost:8080
+helm upgrade --install ariguard deploy/helm/ariguard -n ariguard --create-namespace
+kubectl -n ariguard port-forward svc/ariguard-console-frontend 8080:80   # open http://localhost:8080
 ```
 
 ## Technology stack

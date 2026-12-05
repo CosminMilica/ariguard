@@ -46,12 +46,12 @@ func TestHandler(t *testing.T) {
 }
 
 func TestServe(t *testing.T) {
-	if err := Serve(context.Background(), "127.0.0.1:99999", fakeReader{}); err == nil {
+	if err := Serve(context.Background(), "127.0.0.1:99999", fakeReader{}, NewHealth()); err == nil {
 		t.Fatal("expected a listen error for an invalid port")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	errc := make(chan error, 1)
-	go func() { errc <- Serve(ctx, "127.0.0.1:0", fakeReader{}) }()
+	go func() { errc <- Serve(ctx, "127.0.0.1:0", fakeReader{}, NewHealth()) }()
 	cancel()
 	if err := <-errc; err != nil {
 		t.Fatalf("serve: %v", err)
@@ -65,7 +65,7 @@ func TestServeShutsDown(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	errc := make(chan error, 1)
-	go func() { errc <- serve(ctx, ln, fakeReader{c: Counters{Events: 5}}) }()
+	go func() { errc <- serve(ctx, ln, fakeReader{c: Counters{Events: 5}}, NewHealth()) }()
 	resp, err := http.Get("http://" + ln.Addr().String() + "/metrics")
 	if err != nil {
 		t.Fatal(err)

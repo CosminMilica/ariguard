@@ -9,6 +9,7 @@ COPY compiler /app/compiler
 # labeled *.jsonl, which trace.load reads directly.
 COPY testdata/traces/fleet /app/corpus
 RUN pip install --no-cache-dir ./compiler
+USER 65532:65532
 
 # Defaults; the CronJob overrides --console (and may add --feeds).
 ENTRYPOINT ["ariguard-rulegen-loop"]

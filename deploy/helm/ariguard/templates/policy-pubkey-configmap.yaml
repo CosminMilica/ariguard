@@ -6,7 +6,7 @@ apiVersion: v1
 kind: ConfigMap
 metadata:
   name: ariguard-policy-pubkey
-  namespace: {{ .Values.namespace }}
+  namespace: {{ include "ariguard.agentNamespace" . }}
   labels:
     {{- include "ariguard.labels" . | nindent 4 }}
 data:

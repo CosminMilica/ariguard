@@ -3,7 +3,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: ariguard-console-backend
-  namespace: {{ .Values.namespace }}
+  namespace: {{ .Release.Namespace }}
   labels:
     app.kubernetes.io/name: ariguard-console-backend
     {{- include "ariguard.labels" . | nindent 4 }}
@@ -18,6 +18,8 @@ spec:
         app.kubernetes.io/name: ariguard-console-backend
         {{- include "ariguard.labels" . | nindent 8 }}
     spec:
+      securityContext:
+        {{- include "ariguard.restrictedPod" . | nindent 8 }}
       containers:
         - name: backend
           image: {{ include "ariguard.image" (dict "root" . "name" .Values.console.backend.image "digest" .Values.console.backend.digest) | quote }}
@@ -50,11 +52,17 @@ spec:
           resources:
             {{- toYaml . | nindent 12 }}
           {{- end }}
+          securityContext:
+            {{- include "ariguard.restrictedContainer" . | nindent 12 }}
           volumeMounts:
             - name: data
               mountPath: /data
+            - name: tmp
+              mountPath: /tmp
       volumes:
         - name: data
           persistentVolumeClaim:
             claimName: ariguard-console-db
+        - name: tmp
+          emptyDir: {}
 {{- end }}
