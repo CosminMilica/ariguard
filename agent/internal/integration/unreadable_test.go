@@ -12,7 +12,8 @@ import (
 
 // TestUnreadablePath drives the escape rule's first step with the runtime-socket path in a page
 // that is not faulted in yet: the eBPF read fails while the syscall itself reads the real path
-// (S.1, Trail of Bits "page faults"). Before S.1 this produced no event at all.
+// (S.1, Trail of Bits "page faults"). Before S.1 this produced no event at all. The invariant is
+// that the step is never silently missed: it either matches or is audited as unreadable.
 func TestUnreadablePath(t *testing.T) {
 	h := setup(t)
 	name := escape.meta.Name
@@ -26,14 +27,18 @@ func TestUnreadablePath(t *testing.T) {
 			}
 			before := h.readFailures(t)
 			events := h.run(t, s.unfaulted)
-			if got := transitions(events, name); len(got) != 0 {
-				t.Errorf("unreadable path advanced the rule: %v", got)
-			}
-			if n := unreadable(events, s.hook); n != 1 {
-				t.Errorf("unreadable %s records = %d, want 1 (events %+v)", s.hook, n, events)
-			}
-			if after := h.readFailures(t); after <= before {
-				t.Errorf("read-failure metric did not move: %d -> %d", before, after)
+			got, n := transitions(events, name), unreadable(events, s.hook)
+			switch {
+			case n == 1 && len(got) == 0:
+				if after := h.readFailures(t); after <= before {
+					t.Errorf("read-failure metric did not move: %d -> %d", before, after)
+				}
+			case n == 0 && slices.Equal(got, []string{"suspicious"}):
+				// Some kernels (seen on 7.0) fault the string argument in before the programs run,
+				// so the read succeeds and the rule matches: no evasion to audit.
+				t.Logf("argument was readable on this kernel; the rule matched")
+			default:
+				t.Errorf("step neither matched nor audited as unreadable: states %v, unreadable %d (events %+v)", got, n, events)
 			}
 		})
 	}

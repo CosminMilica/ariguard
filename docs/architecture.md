@@ -390,7 +390,8 @@ reusing the agent's existing poll (like the F5 mute list) and hot-swap (the SIGH
 
 eBPF reads user memory with page faults disabled, so a path or `sockaddr` in a page the process
 has not touched yet cannot be read at `sys_enter`, while the syscall itself faults it in and reads
-it. The wrappers of the path hooks (`openat`, `mount`, `connect`, `execve`, `execveat`,
+it. Some kernels (seen on 7.0 for `openat`) fault the string argument in before the programs run,
+so there the read succeeds and the rule matches. The wrappers of the path hooks (`openat`, `mount`, `connect`, `execve`, `execveat`,
 `memfd_create`) read the argument the way `handle()` does when the hook has bindings; on failure
 they emit an `AuditRecord` with `event = EVENT_UNREADABLE` and `rule = RULE_NONE` (both
 `u32::MAX`; the agent writes `"event":"unreadable"` and an empty rule) and bump `AG_METRICS[4]`
