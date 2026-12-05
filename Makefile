@@ -181,7 +181,7 @@ verifier-baseline: ## Rewrite the verifier baseline from vimto runs on VERIFIER_
 
 verifier-baseline-ci: ## Rewrite the verifier baseline from the verifier-* artifacts of CI run RUN (gh, jq)
 	@test -n "$(RUN)" || { echo "usage: make verifier-baseline-ci RUN=<run id>"; exit 1; }
-	rm -rf bin/verifier-ci
+	rm -rf bin/verifier-ci && mkdir -p $(dir $(VERIFIER_BASELINE))
 	gh run download $(RUN) -p 'verifier-*' -D bin/verifier-ci
 	jq -S -s 'map(select(.baselined) | {(.kernel): ([.programs[] | select(.insns != null) | {(.program): {insns, peak_states}}] | add)}) | add' \
 		bin/verifier-ci/*/*.json > $(VERIFIER_BASELINE)
