@@ -1,6 +1,6 @@
 image:
   registry: ghcr.io/cosminmilica
-  # Empty means .Chart.AppVersion.
+  # Empty means .Chart.AppVersion. A component's `digest` (sha256:…) pins that image and wins over the tag.
   tag: ""
   pullPolicy: IfNotPresent
 
@@ -14,6 +14,7 @@ auth:
 
 agent:
   image: ariguard-agent
+  digest: ""
   # true appends --enforce, false runs detect-only.
   enforce: true
   # true appends --deny: refuse deny-action syscalls with -EPERM via BPF LSM where a hook
@@ -51,6 +52,7 @@ agent:
 rulegen:
   enabled: false
   image: ariguard-rulegen
+  digest: ""
   # Hourly, off the top of the hour. A quiet loop: an unchanged bundle is a no-op push.
   schedule: "17 * * * *"
   # Optional directory of community Sigma rules baked into the image to ingest.
@@ -94,12 +96,14 @@ console:
     tls: []
   backend:
     image: ariguard-console-backend
+    digest: ""
     resources:
       requests:
         cpu: 50m
         memory: 64Mi
   frontend:
     image: ariguard-console-frontend
+    digest: ""
     resources:
       requests:
         cpu: 10m

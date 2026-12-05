@@ -20,7 +20,7 @@ spec:
     spec:
       containers:
         - name: frontend
-          image: {{ include "ariguard.image" (dict "root" . "name" .Values.console.frontend.image) | quote }}
+          image: {{ include "ariguard.image" (dict "root" . "name" .Values.console.frontend.image "digest" .Values.console.frontend.digest) | quote }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           ports:
             - name: http

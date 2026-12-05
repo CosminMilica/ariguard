@@ -28,7 +28,8 @@ deploy/helm/ariguard/
 | Key | Default | Meaning |
 |---|---|---|
 | `image.registry` | `ghcr.io/cosminmilica` | pull base |
-| `image.tag` | `.Chart.appVersion` | image tag for all three |
+| `image.tag` | `.Chart.appVersion` | image tag for all images |
+| `<component>.digest` | `""` | pin that image by digest; wins over the tag |
 | `agent.enforce` | `true` | detect vs enforce |
 | `agent.sinkUrl` | auto → console backend svc | where the agent pushes |
 | `agent.resources` / `console.*.resources` | modest requests | hygiene |
@@ -49,14 +50,14 @@ Steps:
 2. `docker/setup-buildx-action` + `docker/setup-qemu-action` for multi-arch.
 3. `docker/login-action` to `ghcr.io` with `GITHUB_TOKEN`.
 4. `docker/build-push-action` for each of the 3 images, `platforms: linux/amd64,linux/arm64`, Dockerfiles under `console/{backend,frontend}` and `deploy/docker` (agent).
-5. Tags per image: `sha-<short>` always; `latest` on `main`; `vX.Y.Z` on a release tag.
+5. Tags per image: `sha-<short>` always; `edge` on `main`; `X.Y.Z` and `X.Y` on a release tag `vX.Y.Z` (no `v` prefix, no `latest`). The tag must match `VERSION` or the release fails.
 6. First publish: mark each package **public** in the repo's package settings (one-time).
 
 Optional on `v*` tags: `helm package` + `helm push` the chart as an **OCI artifact** to
 `oci://ghcr.io/cosminmilica/charts`, so `helm install oci://ghcr.io/cosminmilica/charts/ariguard --version X.Y.Z` works.
 
 ## 3. Open points (thought-through)
-- **Versioning**: `appVersion` = release (drives image tags); chart `version` bumped per chart change. `latest` only from `main`.
+- **Versioning**: the `VERSION` file is the single source. The Makefile, image tags and the chart `version`/`appVersion` follow it; `make ci-version` fails on drift. `edge` tracks `main`; there is no `latest`.
 - **Agent multi-arch**: build the Go binary per target arch inside buildx; copy the shared `.bpf.o`. (Agent image today is single-arch via `make image`; the release job uses buildx instead.)
 - **Keep CI green**: `release.yml` is separate from `ci.yml`; it does not gate PRs (runs on main/tags).
 - **Local dev unchanged**: `make image` / kind-load / kustomize still work for the VM loop.
