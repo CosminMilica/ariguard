@@ -3,6 +3,8 @@
 //! Shared ABI between the eBPF data plane and user space (v3, phase 1.5).
 //! Changing any layout here requires updating the Go mirror in pkg/fsm.
 
+pub mod events;
+
 /// Every rule starts in state 0; state names live in the bundle metadata.
 pub const STATE_INITIAL: u32 = 0;
 

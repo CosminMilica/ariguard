@@ -13,6 +13,7 @@ GO_NO_TEST_ALLOWLIST = {
     "agent/internal/metrics/metricmap": "linux-only eBPF map glue; exercised by ci-kernel/ci-e2e",
     "agent/internal/podsync/podmap": "linux-only eBPF map glue; exercised by ci-kernel/ci-e2e",
     "agent/internal/learn/learnring": "linux-only eBPF ring buffer glue (F11 learn-mode); exercised by ci-kernel/ci-e2e",
+    "agent/internal/telemetry/sensor": "linux-only telemetry object load/attach/ring glue; exercised by ci-kernel (TestEvExec)",
 }
 
 # Module stem under compiler/ariguard_compiler/ -> reason it may have no test.
