@@ -13,7 +13,8 @@ metadata:
   labels:
     {{- include "ariguard.labels" . | nindent 4 }}
 rules:
-  # Read pod metadata cluster-wide for cgroup->pod resolution (podmeta polls Pods(AllNamespaces).List).
+  # Read pod metadata for cgroup->pod resolution: podmeta watches this node's pods (spec.nodeName field
+  # selector); RBAC cannot scope by field, so the grant is cluster-wide.
   # Always granted; carries no destructive power. See docs/agent-rbac.md.
   - apiGroups: [""]
     resources: ["pods"]

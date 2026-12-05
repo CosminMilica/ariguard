@@ -50,6 +50,36 @@ const muteInterval = 10 * time.Second
 // policyInterval is how often the agent polls the control plane for a newer policy bundle (F7).
 const policyInterval = 15 * time.Second
 
+// podIPInterval is how often the agent re-sends its local pod IPs to the console without a change.
+const podIPInterval = 30 * time.Second
+
+// reportPodIPs keeps the console's pod-IP inventory for this node current: on a pod change
+// (coalesced over a second) and every podIPInterval.
+func reportPodIPs(ctx context.Context, pods *podmeta.Resolver, snk *sink.Sink) {
+	tick := time.NewTicker(podIPInterval)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		case <-pods.Changed():
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(time.Second):
+			}
+			select {
+			case <-pods.Changed():
+			default:
+			}
+		}
+		if pods.Synced() {
+			snk.PodIPs(ctx, pods.LocalPods())
+		}
+	}
+}
+
 // mutedCgroups is a podsync.Source that drops muted pods' cgroups so AG_PODS (the kill-gate) never
 // contains them. src lists the node's pod cgroups; pods resolves cgroup id -> pod metadata. It also
 // drops pods in observe-only namespaces: those are detected but never killed (yet, unlike mutes,
@@ -344,7 +374,11 @@ func run(log *slog.Logger) error {
 	if err != nil {
 		log.Warn("no Kubernetes API, audit lines carry no pod names", "err", err)
 	}
-	pods := podmeta.New(podmeta.DefaultCgroupRoot, client, log)
+	pods := podmeta.New(podmeta.DefaultCgroupRoot, client, node, log)
+	pods.Start(ctx)
+	if snk != nil && client != nil && node != "" {
+		go reportPodIPs(ctx, pods, snk)
+	}
 
 	isolateMode, err := responder.ParseMode(*isolate)
 	if err != nil {

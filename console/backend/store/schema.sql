@@ -144,3 +144,15 @@ CREATE TABLE IF NOT EXISTS policy (
   -- the X-Policy-Signature header so agents can verify authenticity before loading it into the kernel.
   signature TEXT NOT NULL DEFAULT ''
 );
+
+-- Pod IPs each agent reports for its own node, so a connect destination on another node resolves to
+-- a pod on the console (F2). One row per IP: the latest reporter wins when an IP moves.
+CREATE TABLE IF NOT EXISTS pod_ips (
+  ip TEXT PRIMARY KEY,
+  node TEXT NOT NULL,
+  namespace TEXT NOT NULL,
+  pod TEXT NOT NULL,
+  since_ns INTEGER NOT NULL DEFAULT 0,
+  updated_ns INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_pod_ips_node ON pod_ips(node);

@@ -31,6 +31,7 @@ var migrations = []string{
 	`ALTER TABLE audit_events ADD COLUMN path TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE audit_events ADD COLUMN argv TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE policy ADD COLUMN signature TEXT NOT NULL DEFAULT ''`,
+	`CREATE INDEX IF NOT EXISTS idx_audit_dst_ip ON audit_events(dst_ip)`,
 }
 
 // Open opens (creating if needed) the SQLite file at path and applies the schema.
