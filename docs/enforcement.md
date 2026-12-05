@@ -42,7 +42,8 @@ console/backend/
   api/mutes.go                  POST/DELETE /api/mutes
   api/fleet.go                  GET /api/fleet            (cross-node correlation)
 agent/
-  cmd/ariguard-agent/main_linux.go   enforceMode (atomic) + mode poller; observe/mute kill-gate
+  cmd/ariguard-agent/policy.go       live enforce mode (atomic) + mode poller
+  cmd/ariguard-agent/pods.go         observe/mute kill-gate
   internal/sink/sink.go              Mode(), ObserveNamespaces(), Mutes() fetchers; SetEnforce()
   internal/responder/responder.go    quarantine skip + release for muted pods and observe namespaces
 console/frontend/src/pages/
