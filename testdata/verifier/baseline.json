@@ -1,48 +1,68 @@
 {
   "5.15": {
+    "lsm_bprm_check": {
+      "insns": 91765,
+      "peak_states": 745
+    },
+    "lsm_file_open": {
+      "insns": 34250,
+      "peak_states": 511
+    },
     "lsm_move_mount": {
-      "insns": 223,
-      "peak_states": 7
+      "insns": 233,
+      "peak_states": 8
     },
     "lsm_sb_mount": {
-      "insns": 223,
-      "peak_states": 7
+      "insns": 233,
+      "peak_states": 8
+    },
+    "lsm_socket_connect": {
+      "insns": 50904,
+      "peak_states": 529
+    },
+    "lsm_unix_connect": {
+      "insns": 46647,
+      "peak_states": 541
     },
     "sw_bpf": {
-      "insns": 151586,
-      "peak_states": 822
+      "insns": 153441,
+      "peak_states": 841
     },
     "sw_bpf_learn": {
       "insns": 31,
       "peak_states": 3
     },
     "sw_connect": {
-      "insns": 550934,
-      "peak_states": 918
+      "insns": 554522,
+      "peak_states": 966
     },
     "sw_connect_learn": {
       "insns": 31,
       "peak_states": 3
     },
+    "sw_connect_recheck": {
+      "insns": 58,
+      "peak_states": 3
+    },
     "sw_dup2": {
-      "insns": 151586,
-      "peak_states": 822
+      "insns": 153441,
+      "peak_states": 841
     },
     "sw_dup2_learn": {
       "insns": 31,
       "peak_states": 3
     },
     "sw_dup3": {
-      "insns": 151586,
-      "peak_states": 822
+      "insns": 153441,
+      "peak_states": 841
     },
     "sw_dup3_learn": {
       "insns": 31,
       "peak_states": 3
     },
     "sw_execve": {
-      "insns": 150416,
-      "peak_states": 819
+      "insns": 153943,
+      "peak_states": 866
     },
     "sw_execve_argv": {
       "insns": 1665,
@@ -52,9 +72,13 @@
       "insns": 31,
       "peak_states": 3
     },
+    "sw_execve_recheck": {
+      "insns": 58,
+      "peak_states": 3
+    },
     "sw_execveat": {
-      "insns": 550991,
-      "peak_states": 922
+      "insns": 554542,
+      "peak_states": 968
     },
     "sw_execveat_argv": {
       "insns": 1665,
@@ -64,81 +88,89 @@
       "insns": 31,
       "peak_states": 3
     },
+    "sw_execveat_recheck": {
+      "insns": 65,
+      "peak_states": 3
+    },
     "sw_finit_module": {
-      "insns": 151586,
-      "peak_states": 822
+      "insns": 153441,
+      "peak_states": 841
     },
     "sw_finit_module_learn": {
       "insns": 31,
       "peak_states": 3
     },
     "sw_fsmount": {
-      "insns": 151586,
-      "peak_states": 822
+      "insns": 153441,
+      "peak_states": 841
     },
     "sw_fsmount_learn": {
       "insns": 31,
       "peak_states": 3
     },
     "sw_init_module": {
-      "insns": 151586,
-      "peak_states": 822
+      "insns": 153441,
+      "peak_states": 841
     },
     "sw_init_module_learn": {
       "insns": 31,
       "peak_states": 3
     },
     "sw_memfd_create": {
-      "insns": 150416,
-      "peak_states": 819
+      "insns": 153943,
+      "peak_states": 866
     },
     "sw_memfd_create_learn": {
       "insns": 31,
       "peak_states": 3
     },
     "sw_mount": {
-      "insns": 151586,
-      "peak_states": 822
+      "insns": 153698,
+      "peak_states": 849
     },
     "sw_mount_learn": {
       "insns": 31,
       "peak_states": 3
     },
     "sw_move_mount": {
-      "insns": 151586,
-      "peak_states": 822
+      "insns": 153441,
+      "peak_states": 841
     },
     "sw_move_mount_learn": {
       "insns": 31,
       "peak_states": 3
     },
     "sw_openat": {
-      "insns": 151586,
-      "peak_states": 822
+      "insns": 153693,
+      "peak_states": 848
     },
     "sw_openat_learn": {
       "insns": 31,
       "peak_states": 3
     },
+    "sw_openat_recheck": {
+      "insns": 59,
+      "peak_states": 3
+    },
     "sw_ptrace": {
-      "insns": 151586,
-      "peak_states": 822
+      "insns": 153441,
+      "peak_states": 841
     },
     "sw_ptrace_learn": {
       "insns": 31,
       "peak_states": 3
     },
     "sw_setns": {
-      "insns": 151586,
-      "peak_states": 822
+      "insns": 153441,
+      "peak_states": 841
     },
     "sw_setns_learn": {
       "insns": 31,
       "peak_states": 3
     },
     "sw_unshare": {
-      "insns": 151586,
-      "peak_states": 822
+      "insns": 153441,
+      "peak_states": 841
     },
     "sw_unshare_learn": {
       "insns": 31,
@@ -150,49 +182,69 @@
     }
   },
   "6.1": {
+    "lsm_bprm_check": {
+      "insns": 91765,
+      "peak_states": 745
+    },
+    "lsm_file_open": {
+      "insns": 34250,
+      "peak_states": 511
+    },
     "lsm_move_mount": {
-      "insns": 223,
-      "peak_states": 7
+      "insns": 233,
+      "peak_states": 8
     },
     "lsm_sb_mount": {
-      "insns": 223,
-      "peak_states": 7
+      "insns": 233,
+      "peak_states": 8
+    },
+    "lsm_socket_connect": {
+      "insns": 50904,
+      "peak_states": 529
+    },
+    "lsm_unix_connect": {
+      "insns": 46647,
+      "peak_states": 541
     },
     "sw_bpf": {
-      "insns": 151586,
-      "peak_states": 822
+      "insns": 153441,
+      "peak_states": 841
     },
     "sw_bpf_learn": {
       "insns": 31,
       "peak_states": 3
     },
     "sw_connect": {
-      "insns": 550934,
-      "peak_states": 918
+      "insns": 554522,
+      "peak_states": 966
     },
     "sw_connect_learn": {
       "insns": 31,
       "peak_states": 3
     },
+    "sw_connect_recheck": {
+      "insns": 58,
+      "peak_states": 3
+    },
     "sw_dup2": {
-      "insns": 151586,
-      "peak_states": 822
+      "insns": 153441,
+      "peak_states": 841
     },
     "sw_dup2_learn": {
       "insns": 31,
       "peak_states": 3
     },
     "sw_dup3": {
-      "insns": 151586,
-      "peak_states": 822
+      "insns": 153441,
+      "peak_states": 841
     },
     "sw_dup3_learn": {
       "insns": 31,
       "peak_states": 3
     },
     "sw_execve": {
-      "insns": 150416,
-      "peak_states": 819
+      "insns": 153943,
+      "peak_states": 866
     },
     "sw_execve_argv": {
       "insns": 1665,
@@ -202,9 +254,13 @@
       "insns": 31,
       "peak_states": 3
     },
+    "sw_execve_recheck": {
+      "insns": 58,
+      "peak_states": 3
+    },
     "sw_execveat": {
-      "insns": 550991,
-      "peak_states": 922
+      "insns": 554542,
+      "peak_states": 968
     },
     "sw_execveat_argv": {
       "insns": 1665,
@@ -214,81 +270,89 @@
       "insns": 31,
       "peak_states": 3
     },
+    "sw_execveat_recheck": {
+      "insns": 65,
+      "peak_states": 3
+    },
     "sw_finit_module": {
-      "insns": 151586,
-      "peak_states": 822
+      "insns": 153441,
+      "peak_states": 841
     },
     "sw_finit_module_learn": {
       "insns": 31,
       "peak_states": 3
     },
     "sw_fsmount": {
-      "insns": 151586,
-      "peak_states": 822
+      "insns": 153441,
+      "peak_states": 841
     },
     "sw_fsmount_learn": {
       "insns": 31,
       "peak_states": 3
     },
     "sw_init_module": {
-      "insns": 151586,
-      "peak_states": 822
+      "insns": 153441,
+      "peak_states": 841
     },
     "sw_init_module_learn": {
       "insns": 31,
       "peak_states": 3
     },
     "sw_memfd_create": {
-      "insns": 150416,
-      "peak_states": 819
+      "insns": 153943,
+      "peak_states": 866
     },
     "sw_memfd_create_learn": {
       "insns": 31,
       "peak_states": 3
     },
     "sw_mount": {
-      "insns": 151586,
-      "peak_states": 822
+      "insns": 153698,
+      "peak_states": 849
     },
     "sw_mount_learn": {
       "insns": 31,
       "peak_states": 3
     },
     "sw_move_mount": {
-      "insns": 151586,
-      "peak_states": 822
+      "insns": 153441,
+      "peak_states": 841
     },
     "sw_move_mount_learn": {
       "insns": 31,
       "peak_states": 3
     },
     "sw_openat": {
-      "insns": 151586,
-      "peak_states": 822
+      "insns": 153693,
+      "peak_states": 848
     },
     "sw_openat_learn": {
       "insns": 31,
       "peak_states": 3
     },
+    "sw_openat_recheck": {
+      "insns": 59,
+      "peak_states": 3
+    },
     "sw_ptrace": {
-      "insns": 151586,
-      "peak_states": 822
+      "insns": 153441,
+      "peak_states": 841
     },
     "sw_ptrace_learn": {
       "insns": 31,
       "peak_states": 3
     },
     "sw_setns": {
-      "insns": 151586,
-      "peak_states": 822
+      "insns": 153441,
+      "peak_states": 841
     },
     "sw_setns_learn": {
       "insns": 31,
       "peak_states": 3
     },
     "sw_unshare": {
-      "insns": 151586,
-      "peak_states": 822
+      "insns": 153441,
+      "peak_states": 841
     },
     "sw_unshare_learn": {
       "insns": 31,
@@ -300,49 +364,69 @@
     }
   },
   "6.12": {
+    "lsm_bprm_check": {
+      "insns": 82418,
+      "peak_states": 690
+    },
+    "lsm_file_open": {
+      "insns": 37150,
+      "peak_states": 477
+    },
     "lsm_move_mount": {
-      "insns": 224,
-      "peak_states": 8
+      "insns": 234,
+      "peak_states": 9
     },
     "lsm_sb_mount": {
-      "insns": 224,
-      "peak_states": 8
+      "insns": 234,
+      "peak_states": 9
+    },
+    "lsm_socket_connect": {
+      "insns": 36506,
+      "peak_states": 487
+    },
+    "lsm_unix_connect": {
+      "insns": 37413,
+      "peak_states": 511
     },
     "sw_bpf": {
-      "insns": 217265,
-      "peak_states": 1067
+      "insns": 219038,
+      "peak_states": 1087
     },
     "sw_bpf_learn": {
       "insns": 31,
       "peak_states": 3
     },
     "sw_connect": {
-      "insns": 249540,
-      "peak_states": 1180
+      "insns": 247749,
+      "peak_states": 1209
     },
     "sw_connect_learn": {
       "insns": 31,
       "peak_states": 3
     },
+    "sw_connect_recheck": {
+      "insns": 58,
+      "peak_states": 3
+    },
     "sw_dup2": {
-      "insns": 217265,
-      "peak_states": 1067
+      "insns": 219038,
+      "peak_states": 1087
     },
     "sw_dup2_learn": {
       "insns": 31,
       "peak_states": 3
     },
     "sw_dup3": {
-      "insns": 217265,
-      "peak_states": 1067
+      "insns": 219038,
+      "peak_states": 1087
     },
     "sw_dup3_learn": {
       "insns": 31,
       "peak_states": 3
     },
     "sw_execve": {
-      "insns": 249542,
-      "peak_states": 1179
+      "insns": 219293,
+      "peak_states": 1102
     },
     "sw_execve_argv": {
       "insns": 573,
@@ -352,9 +436,13 @@
       "insns": 31,
       "peak_states": 3
     },
+    "sw_execve_recheck": {
+      "insns": 58,
+      "peak_states": 3
+    },
     "sw_execveat": {
-      "insns": 249538,
-      "peak_states": 1179
+      "insns": 247705,
+      "peak_states": 1206
     },
     "sw_execveat_argv": {
       "insns": 573,
@@ -364,81 +452,89 @@
       "insns": 31,
       "peak_states": 3
     },
+    "sw_execveat_recheck": {
+      "insns": 65,
+      "peak_states": 3
+    },
     "sw_finit_module": {
-      "insns": 217265,
-      "peak_states": 1067
+      "insns": 219038,
+      "peak_states": 1087
     },
     "sw_finit_module_learn": {
       "insns": 31,
       "peak_states": 3
     },
     "sw_fsmount": {
-      "insns": 217265,
-      "peak_states": 1067
+      "insns": 219038,
+      "peak_states": 1087
     },
     "sw_fsmount_learn": {
       "insns": 31,
       "peak_states": 3
     },
     "sw_init_module": {
-      "insns": 217265,
-      "peak_states": 1067
+      "insns": 219038,
+      "peak_states": 1087
     },
     "sw_init_module_learn": {
       "insns": 31,
       "peak_states": 3
     },
     "sw_memfd_create": {
-      "insns": 249542,
-      "peak_states": 1179
+      "insns": 219293,
+      "peak_states": 1102
     },
     "sw_memfd_create_learn": {
       "insns": 31,
       "peak_states": 3
     },
     "sw_mount": {
-      "insns": 217265,
-      "peak_states": 1067
+      "insns": 247704,
+      "peak_states": 1204
     },
     "sw_mount_learn": {
       "insns": 31,
       "peak_states": 3
     },
     "sw_move_mount": {
-      "insns": 217265,
-      "peak_states": 1067
+      "insns": 219038,
+      "peak_states": 1087
     },
     "sw_move_mount_learn": {
       "insns": 31,
       "peak_states": 3
     },
     "sw_openat": {
-      "insns": 217265,
-      "peak_states": 1067
+      "insns": 247705,
+      "peak_states": 1204
     },
     "sw_openat_learn": {
       "insns": 31,
       "peak_states": 3
     },
+    "sw_openat_recheck": {
+      "insns": 59,
+      "peak_states": 3
+    },
     "sw_ptrace": {
-      "insns": 217265,
-      "peak_states": 1067
+      "insns": 219038,
+      "peak_states": 1087
     },
     "sw_ptrace_learn": {
       "insns": 31,
       "peak_states": 3
     },
     "sw_setns": {
-      "insns": 217265,
-      "peak_states": 1067
+      "insns": 219038,
+      "peak_states": 1087
     },
     "sw_setns_learn": {
       "insns": 31,
       "peak_states": 3
     },
     "sw_unshare": {
-      "insns": 217265,
-      "peak_states": 1067
+      "insns": 219038,
+      "peak_states": 1087
     },
     "sw_unshare_learn": {
       "insns": 31,
@@ -450,49 +546,69 @@
     }
   },
   "6.6": {
+    "lsm_bprm_check": {
+      "insns": 65897,
+      "peak_states": 618
+    },
+    "lsm_file_open": {
+      "insns": 21531,
+      "peak_states": 420
+    },
     "lsm_move_mount": {
-      "insns": 223,
-      "peak_states": 7
+      "insns": 233,
+      "peak_states": 8
     },
     "lsm_sb_mount": {
-      "insns": 223,
-      "peak_states": 7
+      "insns": 233,
+      "peak_states": 8
+    },
+    "lsm_socket_connect": {
+      "insns": 20987,
+      "peak_states": 416
+    },
+    "lsm_unix_connect": {
+      "insns": 21132,
+      "peak_states": 434
     },
     "sw_bpf": {
-      "insns": 210304,
-      "peak_states": 910
+      "insns": 215956,
+      "peak_states": 950
     },
     "sw_bpf_learn": {
       "insns": 31,
       "peak_states": 3
     },
     "sw_connect": {
-      "insns": 211373,
-      "peak_states": 916
+      "insns": 217670,
+      "peak_states": 971
     },
     "sw_connect_learn": {
       "insns": 31,
       "peak_states": 3
     },
+    "sw_connect_recheck": {
+      "insns": 58,
+      "peak_states": 3
+    },
     "sw_dup2": {
-      "insns": 210304,
-      "peak_states": 910
+      "insns": 215956,
+      "peak_states": 950
     },
     "sw_dup2_learn": {
       "insns": 31,
       "peak_states": 3
     },
     "sw_dup3": {
-      "insns": 210304,
-      "peak_states": 910
+      "insns": 215956,
+      "peak_states": 950
     },
     "sw_dup3_learn": {
       "insns": 31,
       "peak_states": 3
     },
     "sw_execve": {
-      "insns": 211375,
-      "peak_states": 915
+      "insns": 216225,
+      "peak_states": 967
     },
     "sw_execve_argv": {
       "insns": 1665,
@@ -502,9 +618,13 @@
       "insns": 31,
       "peak_states": 3
     },
+    "sw_execve_recheck": {
+      "insns": 58,
+      "peak_states": 3
+    },
     "sw_execveat": {
-      "insns": 211371,
-      "peak_states": 915
+      "insns": 217640,
+      "peak_states": 970
     },
     "sw_execveat_argv": {
       "insns": 1665,
@@ -514,81 +634,89 @@
       "insns": 31,
       "peak_states": 3
     },
+    "sw_execveat_recheck": {
+      "insns": 65,
+      "peak_states": 3
+    },
     "sw_finit_module": {
-      "insns": 210304,
-      "peak_states": 910
+      "insns": 215956,
+      "peak_states": 950
     },
     "sw_finit_module_learn": {
       "insns": 31,
       "peak_states": 3
     },
     "sw_fsmount": {
-      "insns": 210304,
-      "peak_states": 910
+      "insns": 215956,
+      "peak_states": 950
     },
     "sw_fsmount_learn": {
       "insns": 31,
       "peak_states": 3
     },
     "sw_init_module": {
-      "insns": 210304,
-      "peak_states": 910
+      "insns": 215956,
+      "peak_states": 950
     },
     "sw_init_module_learn": {
       "insns": 31,
       "peak_states": 3
     },
     "sw_memfd_create": {
-      "insns": 211375,
-      "peak_states": 915
+      "insns": 216225,
+      "peak_states": 967
     },
     "sw_memfd_create_learn": {
       "insns": 31,
       "peak_states": 3
     },
     "sw_mount": {
-      "insns": 210304,
-      "peak_states": 910
+      "insns": 217625,
+      "peak_states": 966
     },
     "sw_mount_learn": {
       "insns": 31,
       "peak_states": 3
     },
     "sw_move_mount": {
-      "insns": 210304,
-      "peak_states": 910
+      "insns": 215956,
+      "peak_states": 950
     },
     "sw_move_mount_learn": {
       "insns": 31,
       "peak_states": 3
     },
     "sw_openat": {
-      "insns": 210304,
-      "peak_states": 910
+      "insns": 217626,
+      "peak_states": 966
     },
     "sw_openat_learn": {
       "insns": 31,
       "peak_states": 3
     },
+    "sw_openat_recheck": {
+      "insns": 59,
+      "peak_states": 3
+    },
     "sw_ptrace": {
-      "insns": 210304,
-      "peak_states": 910
+      "insns": 215956,
+      "peak_states": 950
     },
     "sw_ptrace_learn": {
       "insns": 31,
       "peak_states": 3
     },
     "sw_setns": {
-      "insns": 210304,
-      "peak_states": 910
+      "insns": 215956,
+      "peak_states": 950
     },
     "sw_setns_learn": {
       "insns": 31,
       "peak_states": 3
     },
     "sw_unshare": {
-      "insns": 210304,
-      "peak_states": 910
+      "insns": 215956,
+      "peak_states": 950
     },
     "sw_unshare_learn": {
       "insns": 31,

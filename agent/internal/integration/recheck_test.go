@@ -225,9 +225,9 @@ func TestRecheckFallback(t *testing.T) {
 	}
 }
 
-// TestRecheckConnect needs the socket LSM hooks (not in the vimto kernels; the CI host leg has
-// them): a connect to a protected unix socket through a symlink, a relative path or "//" is
-// matched on the name the server bound.
+// TestRecheckConnect needs the socket LSM hooks (the arm64 vimto kernels lack them): a connect to
+// a protected unix socket through a symlink, a relative path or "//" is matched on the name the
+// server bound.
 func TestRecheckConnect(t *testing.T) {
 	dir := secretDir(t)
 	sock := filepath.Join(dir, "s")

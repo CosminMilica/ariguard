@@ -56,7 +56,8 @@ The agent logs and exports `ariguard_toctou_recheck{hook, level}`:
 - Exec names are normalised for up to 8 `//` or `/./` in their first 64 bytes.
 - AF_UNIX datagram sockets stay on sys_enter. `io_uring` opens reach neither side (no
   `sys_enter_openat`, so no record): out of scope here.
-- Most vimto kernels lack the socket LSM hooks; the connect re-check runs on the CI host leg.
+- The arm64 vimto kernels lack the socket LSM hooks (`CONFIG_SECURITY_NETWORK`); the x86 CI
+  kernels and the host have them, so the connect re-check is tested on every CI leg.
 - A record its syscall never used (an `openat` that fails before `file_open`, or `O_PATH`) stays
   valid for the TTL: a kernel-internal open by that thread in the window is re-checked as that
   `openat`. It can only add detection, never remove it.
@@ -70,7 +71,8 @@ Measured on an arm64 VM (6.8), benign `openat` loop, BPF stats off:
 | agent on `main` | +0.10 µs |
 | agent with S.2 | +0.38 µs |
 
-Verifier: `lsm_bprm_check` 9.1%, `lsm_file_open` 3.3% on 5.15; `sw_*` +0.6 to 2.9%.
+Verifier (x86 CI, 5.15): `lsm_bprm_check` 9.2%, `lsm_file_open` 3.4%, `lsm_socket_connect` 5.1%,
+`lsm_unix_connect` 4.7% of the 1M limit; `sw_*` +0.6 to 2.3% (+3.5% at most on 6.6).
 
 ## Tests
 
