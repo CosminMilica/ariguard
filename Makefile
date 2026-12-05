@@ -170,8 +170,8 @@ ci-kernel: ## G4: load + chain tests + verifier stats on KERNEL in a VM (vimto; 
 		vimto -kernel :$(KERNEL) -- go test -tags integration -count=1 -v ./agent/internal/integration
 
 ci-kernel-host: ## G4: load + chain tests + verifier stats on the running kernel (sudo; needs bin/ariguard.bpf.o)
-	$(OBJECT_ENV) ARIGUARD_KERNEL=host ARIGUARD_VERIFIER_OUT=$(VERIFIER_DIR)/host.json \
-		go test -exec 'sudo -E' -tags integration -count=1 -v ./agent/internal/integration
+	go test -exec 'sudo env $(OBJECT_ENV) ARIGUARD_KERNEL=host ARIGUARD_VERIFIER_OUT=$(VERIFIER_DIR)/host.json' \
+		-tags integration -count=1 -v ./agent/internal/integration
 
 verifier-baseline: ## Rewrite the verifier baseline from vimto runs on VERIFIER_KERNELS (needs bin/ariguard.bpf.o)
 	@for k in $(VERIFIER_KERNELS); do \
