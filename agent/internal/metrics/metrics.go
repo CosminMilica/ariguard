@@ -17,6 +17,7 @@ type Counters struct {
 	Kills        uint64
 	Denies       uint64
 	AuditDropped uint64
+	ReadFailed   uint64
 }
 
 // Reader returns the current counters.
@@ -101,6 +102,7 @@ func Format(c Counters) string {
 		{"ariguard_kills_total", "Processes killed by enforcement.", c.Kills},
 		{"ariguard_denies_total", "Operations denied (-EPERM) by enforcement.", c.Denies},
 		{"ariguard_audit_dropped_total", "Audit records dropped because the ring buffer was full.", c.AuditDropped},
+		{"ariguard_read_failures_total", "Syscalls whose path or sockaddr argument could not be read.", c.ReadFailed},
 	} {
 		s += fmt.Sprintf("# HELP %s %s\n# TYPE %s counter\n%s %d\n", m.name, m.help, m.name, m.name, m.v)
 	}

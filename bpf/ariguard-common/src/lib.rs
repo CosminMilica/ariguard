@@ -48,6 +48,12 @@ pub const PATH_SUN_PREFIX: u32 = 2;
 /// only on outbound network connects, ignoring AF_UNIX local IPC and loopback (B3/FP-killer).
 pub const PATH_INET: u32 = 3;
 
+/// `AuditRecord.event` of a syscall whose path or sockaddr argument could not be read (S.1); its
+/// `rule` is RULE_NONE.
+pub const EVENT_UNREADABLE: u32 = u32::MAX;
+/// `AuditRecord.rule` of a record that belongs to no rule.
+pub const RULE_NONE: u32 = u32::MAX;
+
 /// Argument predicate on the argument `arg_index`.
 pub const ARG_ANY: u32 = 0;
 pub const ARG_EQ: u32 = 1;

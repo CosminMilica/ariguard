@@ -264,7 +264,7 @@ Every new hook, rule and event type is reviewed against this table.
 | Pitfall | AriGuard today | Exposure | Task |
 |---|---|---|---|
 | TOCTOU: eBPF cannot take kernel locks; read data after the kernel copied it | FSM matches `sys_enter_*` **user** pointers; the LSM deny only consumes the sys_enter token | A second thread swaps the path after sys_enter reads it: no match, no kill | S.2 |
-| Page faults: paged-out user memory is unreadable | `read_path` returns no match when `bpf_probe_read_user_str` fails (fail-open) | A path in an untouched page (fresh `mmap`) evades the rule | S.1 |
+| Page faults: paged-out user memory is unreadable | the path hooks audit a failed read as `unreadable` (S.1); the rule itself still does not match | A path in an untouched page (fresh `mmap`) evades the rule, now visibly | S.1, S.2 |
 | Event overload: missed, lost, overwritten events | `AG_AUDIT` 256 KiB, `AG_EVENTS` 1 MiB, per-CPU drop counters only, no gap detection; `AG_STATE` is an LRU | A flood hides audit records; many processes can evict an in-progress chain | S.3, S.4 |
 | Truncation: 512 B stack vs 4,096 B paths | 31-byte prefix of the raw user string, no normalisation | `//`, `/./`, relative + `dirfd`, symlinks bypass a path predicate | S.2 |
 | Instruction limits | separate programs, verifier gate (E0.1) | covered | — |
@@ -276,8 +276,8 @@ untrusted).
 
 | Task | What | Priority | Days |
 |---|---|---|---|
-| S.1 (#93) | Fail-closed on unreadable user memory: a read error on a path predicate is an `unreadable` audit + metric, never a silent non-match | P0 | 2 |
-| S.2 (#94) | Decide on kernel-copied arguments: re-check deny/kill predicates in LSM hooks (`file_open`, `bprm_check_security`, `socket_connect`, `sb_mount`) with `bpf_d_path` | P0 | 8 |
+| S.1 (#93) | Unreadable user memory is visible: a failed path/sockaddr read on a hook with bindings emits an `unreadable` audit record + `ariguard_read_failures_total`, never a silent non-match | P0 | 2 |
+| S.2 (#94) | Decide on kernel-copied arguments: re-check deny/kill predicates in LSM hooks (`file_open`, `bprm_check_security`, `socket_connect`, `sb_mount`) with `bpf_d_path`; also makes unreadable paths enforceable (the S.1 fail-closed option moved here) | P0 | 8 |
 | S.3 (#95) | Detect event loss: per-CPU sequence numbers, gap counter in the agent, separate ring for kill/deny records, drop alert | P1 | 3 |
 | S.4 (#96) | FSM state eviction under process flood: occupancy metric, flood test, mitigation | P1 | 2 |
 

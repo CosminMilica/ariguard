@@ -195,7 +195,7 @@ enforcement** from the existing tracepoint engine plus the safety machinery it r
 | F4 | Atomic transition before enforcing: CAS on `FsmState.state` | replaces last-writer-wins (E9); only the committed winner enforces, so a concurrent syscall can't skip the step that triggers the kill |
 | F5 | KILL fires only when `enforce==1` AND the committed transition's action is `kill` AND the cgroup ∈ `AG_PODS` | `throttle`/`deny` stay audit-only on this branch; `deny` becomes real with the LSM follow-up |
 | F6 | `dup2` has no tracepoint on arm64 | glibc maps `dup2`→`dup3` there (already covered); LSM coverage is a follow-up |
-| F7 | Per-CPU metrics map `AG_METRICS` | events / kills / dropped-audit counters, read by the agent and exposed as Prometheus metrics |
+| F7 | Per-CPU metrics map `AG_METRICS` | events / kills / dropped-audit / denies / read-failure counters, read by the agent and exposed as Prometheus metrics |
 
 ### ABI additions (v3.1, additive — no existing field moves)
 
@@ -385,6 +385,19 @@ reusing the agent's existing poll (like the F5 mute list) and hot-swap (the SIGH
   ([autonomous-rulegen.md](autonomous-rulegen.md)) distribute learned rules live and safely.
 - **Scope.** The console-served bundle is the single-node/kind control plane; a Kubernetes CRD +
   reconciler for multi-cluster is a further option. No new agent RBAC (it is HTTP to the console).
+
+### Unreadable path arguments (S.1)
+
+eBPF reads user memory with page faults disabled, so a path or `sockaddr` in a page the process
+has not touched yet cannot be read at `sys_enter`, while the syscall itself faults it in and reads
+it. Some kernels (seen on 7.0 for `openat`) fault the string argument in before the programs run,
+so there the read succeeds and the rule matches. The wrappers of the path hooks (`openat`, `mount`, `connect`, `execve`, `execveat`,
+`memfd_create`) read the argument the way `handle()` does when the hook has bindings; on failure
+they emit an `AuditRecord` with `event = EVENT_UNREADABLE` and `rule = RULE_NONE` (both
+`u32::MAX`; the agent writes `"event":"unreadable"` and an empty rule) and bump `AG_METRICS[4]`
+(`ariguard_read_failures_total`). `handle()` is unchanged, so its verifier cost is unchanged; the
+rule still does not match an unreadable path. Making it enforceable belongs to S.2 (re-check on
+the kernel's copy in LSM).
 
 ### `PATH_INET` — network-connect predicate (FP-killer)
 

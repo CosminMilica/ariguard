@@ -51,6 +51,12 @@ const (
 	PathInet      uint32 = 3 // sockaddr is AF_INET and not loopback (connect); no pattern
 )
 
+// An AuditRecord for a syscall whose path or sockaddr argument could not be read (S.1).
+const (
+	EventUnreadable uint32 = 0xFFFFFFFF
+	RuleNone        uint32 = 0xFFFFFFFF
+)
+
 // Argument predicates.
 const (
 	ArgAny      uint32 = 0
@@ -115,7 +121,8 @@ const (
 	MetricKills        uint32 = 1
 	MetricAuditDropped uint32 = 2
 	MetricDenies       uint32 = 3
-	NumMetrics         uint32 = 4
+	MetricReadFailed   uint32 = 4
+	NumMetrics         uint32 = 5
 )
 
 // FsmKey keys AG_STATE; ID is the cgroup id or the tgid per the rule's scope. 16 bytes.
