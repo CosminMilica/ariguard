@@ -10,7 +10,7 @@ This plan keeps the FSM as the prevention layer and adds the missing planes arou
 **Target:** Linux-only EDR for Kubernetes nodes *and* plain VMs. Kernel support is gated by
 probed features, not by a version floor (see D9).
 **Not in scope:** Windows / macOS sensors (separate products: ETW + driver, Endpoint Security).
-**Size (v2, 2026-12-05):** 100–115 engineer-weeks across four workstreams; 5 people ≈ 6 months.
+**Size (v2, 2026-12-05):** 100–115 engineer-weeks across four workstreams, plus 3 for S.1–S.4 (§4.1); 5 people ≈ 6 months.
 
 ## 0. Review v2 — what changed
 
@@ -169,6 +169,9 @@ prevention product keeps working at every step.
    (host id, boot id, ts, pid/tgid, ppid, uid/euid, cgroup id, container/pod or systemd unit).
    Map field names to OCSF classes.
 
+5. Close the eBPF monitoring pitfalls in today's FSM (§4.1, S.1–S.4) before telemetry builds on
+   the same hooks.
+
 Exit: decisions merged, schema merged, verifier numbers for every program on 5.15 and 6.6.
 
 ### E1 — Telemetry sensor
@@ -253,6 +256,38 @@ Exit: an analyst isolates a host, collects artifacts and releases it, all from t
 3. Coverage report: ATT&CK Linux + Containers techniques detected / prevented, from Atomic Red Team runs.
 4. Threat model rewrite (tampering now in scope), runbooks, upgrade guide.
 
+### 4.1 Sensor robustness — eBPF monitoring pitfalls
+
+Source: Trail of Bits, [Pitfalls of relying on eBPF for security monitoring](https://blog.trailofbits.com/2023/09/25/pitfalls-of-relying-on-ebpf-for-security-monitoring-and-some-solutions/).
+Every new hook, rule and event type is reviewed against this table.
+
+| Pitfall | AriGuard today | Exposure | Task |
+|---|---|---|---|
+| TOCTOU: eBPF cannot take kernel locks; read data after the kernel copied it | FSM matches `sys_enter_*` **user** pointers; the LSM deny only consumes the sys_enter token | A second thread swaps the path after sys_enter reads it: no match, no kill | S.2 |
+| Page faults: paged-out user memory is unreadable | `read_path` returns no match when `bpf_probe_read_user_str` fails (fail-open) | A path in an untouched page (fresh `mmap`) evades the rule | S.1 |
+| Event overload: missed, lost, overwritten events | `AG_AUDIT` 256 KiB, `AG_EVENTS` 1 MiB, per-CPU drop counters only, no gap detection; `AG_STATE` is an LRU | A flood hides audit records; many processes can evict an in-progress chain | S.3, S.4 |
+| Truncation: 512 B stack vs 4,096 B paths | 31-byte prefix of the raw user string, no normalisation | `//`, `/./`, relative + `dirfd`, symlinks bypass a path predicate | S.2 |
+| Instruction limits | separate programs, verifier gate (E0.1) | covered | — |
+| Probes not invoked (kretprobe limit) | no kprobes/kretprobes | covered while `ev_*` uses fexit, not kretprobe | — |
+
+Already aligned: `ev_exec` reads argv from the new `mm` after exec and flags unreadable argv; BPF
+ringbuf, not per-CPU perf buffers; agent decoders validate size and kind (data from the kernel is
+untrusted).
+
+| Task | What | Priority | Days |
+|---|---|---|---|
+| S.1 (#93) | Fail-closed on unreadable user memory: a read error on a path predicate is an `unreadable` audit + metric, never a silent non-match | P0 | 2 |
+| S.2 (#94) | Decide on kernel-copied arguments: re-check deny/kill predicates in LSM hooks (`file_open`, `bprm_check_security`, `socket_connect`, `sb_mount`) with `bpf_d_path` | P0 | 8 |
+| S.3 (#95) | Detect event loss: per-CPU sequence numbers, gap counter in the agent, separate ring for kill/deny records, drop alert | P1 | 3 |
+| S.4 (#96) | FSM state eviction under process flood: occupancy metric, flood test, mitigation | P1 | 2 |
+
+Rules for new code:
+- Decide where the kernel already holds its own copy (LSM, `tp_btf`, `fentry`/`fexit`), not on
+  syscall-entry user pointers.
+- A failed read is a signal (flag + metric), never a silent "no match".
+- Every ring record is countable: sequence numbers, drop counters, and an alert on loss.
+- No kprobes or kretprobes on the detection path.
+
 ## 5. Decisions to take in E0
 
 | # | Question | Options | Lean |
@@ -304,7 +339,8 @@ v1 steps, kept for reference:
 |---|---|
 | Verifier budget on 5.15 | separate `ev_*` programs; global functions / tail calls; budget gate in CI |
 | Event volume and cost | in-kernel filters, per-cgroup rate limits, TTL; measure per-node GB/day in E1 |
-| Ringbuf drops = blind spots | drop counters exported + alert; sizing tested under `ci-soak` |
+| Ringbuf drops = blind spots | drop counters exported + alert; sizing tested under `ci-soak`; sequence numbers (S.3) |
+| Evasion through eBPF blind spots (TOCTOU, page faults, overload) | §4.1: LSM re-check (S.2), fail-closed reads (S.1), loss detection (S.3, S.4) |
 | Host kills take down a node | host enforcement off by default, allowlist, dry-run first |
 | Secrets in argv / paths | redaction in the agent before export |
 | The EDR itself becomes the attack path | mTLS, signed commands and updates, least-privilege backend, audit log |
@@ -313,6 +349,7 @@ v1 steps, kept for reference:
 
 **eBPF**
 - eBPF docs (program types, helpers, concepts): https://docs.ebpf.io/
+- Pitfalls of relying on eBPF for security monitoring (Trail of Bits): https://blog.trailofbits.com/2023/09/25/pitfalls-of-relying-on-ebpf-for-security-monitoring-and-some-solutions/
 - Kernel BPF LSM: https://docs.kernel.org/bpf/prog_lsm.html
 - Kernel BPF ring buffer: https://docs.kernel.org/bpf/ringbuf.html
 - Kernel verifier: https://docs.kernel.org/bpf/verifier.html
