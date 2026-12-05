@@ -7,7 +7,7 @@ apiVersion: batch/v1
 kind: CronJob
 metadata:
   name: ariguard-rulegen
-  namespace: {{ .Values.namespace }}
+  namespace: {{ .Release.Namespace }}
   labels:
     app.kubernetes.io/name: ariguard-rulegen
     {{- include "ariguard.labels" . | nindent 4 }}
@@ -28,6 +28,8 @@ spec:
             {{- include "ariguard.labels" . | nindent 12 }}
         spec:
           restartPolicy: Never
+          securityContext:
+            {{- include "ariguard.restrictedPod" . | nindent 12 }}
           containers:
             - name: rulegen
               image: {{ include "ariguard.image" (dict "root" . "name" .Values.rulegen.image "digest" .Values.rulegen.digest) | quote }}
@@ -56,4 +58,12 @@ spec:
               resources:
                 {{- toYaml . | nindent 16 }}
               {{- end }}
+              securityContext:
+                {{- include "ariguard.restrictedContainer" . | nindent 16 }}
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: tmp
+              emptyDir: {}
 {{- end }}

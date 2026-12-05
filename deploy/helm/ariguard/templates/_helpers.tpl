@@ -17,11 +17,32 @@ app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
 helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version }}
 {{- end -}}
 
+{{- define "ariguard.agentNamespace" -}}
+{{- .Values.agentNamespace.name | default .Release.Namespace -}}
+{{- end -}}
+
+{{/* Pod/container security context that passes PSA restricted (console, rulegen). */}}
+{{- define "ariguard.restrictedPod" -}}
+runAsNonRoot: true
+runAsUser: 65532
+runAsGroup: 65532
+fsGroup: 65532
+seccompProfile:
+  type: RuntimeDefault
+{{- end -}}
+
+{{- define "ariguard.restrictedContainer" -}}
+allowPrivilegeEscalation: false
+readOnlyRootFilesystem: true
+capabilities:
+  drop: [ALL]
+{{- end -}}
+
 {{- define "ariguard.sinkUrl" -}}
 {{- if .Values.agent.sinkUrl -}}
 {{- .Values.agent.sinkUrl -}}
 {{- else if .Values.console.enabled -}}
-{{- printf "http://ariguard-console-backend.%s.svc:8080" .Values.namespace -}}
+{{- printf "http://ariguard-console-backend.%s.svc:8080" .Release.Namespace -}}
 {{- end -}}
 {{- end -}}
 
@@ -37,6 +58,6 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version }}
 {{- if .Values.rulegen.consoleUrl -}}
 {{- .Values.rulegen.consoleUrl -}}
 {{- else -}}
-{{- printf "http://ariguard-console-backend.%s.svc:8080" .Values.namespace -}}
+{{- printf "http://ariguard-console-backend.%s.svc:8080" .Release.Namespace -}}
 {{- end -}}
 {{- end -}}

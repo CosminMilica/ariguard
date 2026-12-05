@@ -3,7 +3,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: ariguard-console-frontend
-  namespace: {{ .Values.namespace }}
+  namespace: {{ .Release.Namespace }}
   labels:
     app.kubernetes.io/name: ariguard-console-frontend
     {{- include "ariguard.labels" . | nindent 4 }}
@@ -18,15 +18,25 @@ spec:
         app.kubernetes.io/name: ariguard-console-frontend
         {{- include "ariguard.labels" . | nindent 8 }}
     spec:
+      securityContext:
+        {{- include "ariguard.restrictedPod" . | nindent 8 }}
       containers:
         - name: frontend
           image: {{ include "ariguard.image" (dict "root" . "name" .Values.console.frontend.image "digest" .Values.console.frontend.digest) | quote }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           ports:
             - name: http
-              containerPort: 80
+              containerPort: 8080
           {{- with .Values.console.frontend.resources }}
           resources:
             {{- toYaml . | nindent 12 }}
           {{- end }}
+          securityContext:
+            {{- include "ariguard.restrictedContainer" . | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
 {{- end }}

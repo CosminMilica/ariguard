@@ -1,0 +1,13 @@
+{{- if and .Values.agentNamespace.create (ne (include "ariguard.agentNamespace" .) .Release.Namespace) }}
+# The agent needs hostPID, host mounts and BPF capabilities, so its namespace enforces PSA
+# privileged. The console and rulegen stay in the release namespace and meet PSA restricted.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ include "ariguard.agentNamespace" . }}
+  labels:
+    pod-security.kubernetes.io/enforce: privileged
+    pod-security.kubernetes.io/audit: privileged
+    pod-security.kubernetes.io/warn: privileged
+    {{- include "ariguard.labels" . | nindent 4 }}
+{{- end }}

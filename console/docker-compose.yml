@@ -10,7 +10,7 @@ services:
     build: ./frontend
     image: ariguard-console-frontend:dev
     ports:
-      - "8080:80"
+      - "8080:8080"
     depends_on:
       - ariguard-console-backend
     restart: unless-stopped

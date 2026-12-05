@@ -4,7 +4,12 @@ image:
   tag: ""
   pullPolicy: IfNotPresent
 
-namespace: ariguard-system
+# The console and rulegen run in the release namespace (helm -n) and meet PSA restricted. The agent
+# needs hostPID, host mounts and BPF capabilities, so it runs in its own namespace with PSA privileged.
+agentNamespace:
+  name: ariguard-agent
+  # Template the Namespace with the PSA privileged labels; false when it is managed elsewhere.
+  create: true
 
 # Shared bearer token for the control plane: the console requires it on the agent-facing /api/v1
 # endpoints (policy push/poll, register, audit, traces). Empty = disabled (dev). When set, it is
@@ -40,10 +45,34 @@ agent:
   # push`), and put the public key here. Empty = no verification (backward-compatible).
   policySigning:
     publicKey: ""
+  # Own PriorityClass so the agent is scheduled (and kept) ahead of workloads on every node.
+  priorityClass:
+    create: true
+    name: ariguard-agent
+    value: 1000000000
   resources:
     requests:
-      cpu: 50m
-      memory: 64Mi
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 512Mi
+  maxUnavailable: 10%
+  minReadySeconds: 30
+  # Linux nodes only; skip Fargate and virtual-kubelet nodes, which cannot run a privileged DaemonSet.
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: kubernetes.io/os
+                operator: In
+                values: [linux]
+              - key: eks.amazonaws.com/compute-type
+                operator: NotIn
+                values: [fargate]
+              - key: type
+                operator: NotIn
+                values: [virtual-kubelet]
 
 # Autonomous rule-generation loop (F11): a CronJob that mines the trace corpus + ingests community
 # feeds, links a policy bundle (curated + generated enforced, mined rules shadow), reads per-rule

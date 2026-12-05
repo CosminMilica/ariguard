@@ -44,8 +44,8 @@ traces) is compiled into the compact in-kernel tables offline (ML / LLM assisted
 ## Try it
 
 ```sh
-helm upgrade --install ariguard deploy/helm/ariguard -n ariguard-system --create-namespace
-kubectl -n ariguard-system port-forward svc/ariguard-console-frontend 8080:80   # http://localhost:8080
+helm upgrade --install ariguard deploy/helm/ariguard -n ariguard --create-namespace
+kubectl -n ariguard port-forward svc/ariguard-console-frontend 8080:80   # http://localhost:8080
 ```
 
 See [docs/deployment.md](docs/deployment.md) for the local VM + kind dev loop.

@@ -40,6 +40,7 @@ The repo is public, so everything runs on free GitHub tiers. No paid runners or 
 | G4 kernel | `ci-kernel KERNEL=…`, `ci-kernel-host` | object loads + attaches on 5.15, 6.1, 6.6, 6.12, 7.0, stable (VM) and the runner kernel; chain → `compromised`, fragments, out of order, expiry, hot swap; verifier stats per program ≤ 70% of 1M processed insns, no >15% (and >2,000 insns) regression vs baseline | yes |
 | G5 e2e | `ci-e2e` | `go test ./test/e2e` on kind, directly on the runner kernel: detect + enforce exit checks, plus `TestIsolation` (quarantine label + deny-all NetworkPolicy via the isolate overlay) | yes |
 | G6 security | `ci-security` | `govulncheck`, `cargo deny check`, `pip-audit`, `gitleaks` (full history) | yes |
+| G8 helm | `ci-helm`, `ci-helm-install` | chart lints and renders valid manifests; installs on kind with PSA `baseline` as the cluster default: console in a `restricted` namespace, agent in its own `privileged` namespace, agent `/readyz` OK, console sees the agent | yes |
 | G7 perf | — | latency + memory-vs-process (EVAL-4.1/4.2) | later, nightly only |
 
 Triggers: every PR, push to `main`, nightly at 03:00 UTC (catches new kernels/advisories), manual.
@@ -83,13 +84,14 @@ Phase 2 LSM tests need `lsm=...,bpf` on the cmdline, which the runner can't set:
 .golangci.yml                 default linters, includes the integration tag
 .vimto.toml                   kernel VM config for G4
 bpf/deny.toml                 cargo-deny policy
-Makefile                      ci ci-hygiene ci-unit ci-contract ci-bpf ci-kernel ci-e2e ci-security verifier-baseline verifier-baseline-ci
+Makefile                      ci ci-hygiene ci-unit ci-contract ci-bpf ci-kernel ci-e2e ci-security ci-helm ci-helm-install verifier-baseline verifier-baseline-ci
 pkg/fsm/btf_test.go           G3: ABI vs object BTF
 agent/internal/loader/object_test.go       G3: program contract + insn budget
 agent/internal/integration/chain_test.go   G4: chains in a child cgroup, asserts AG_AUDIT
 agent/internal/integration/verifier_test.go G4: verifier stats per program + budget gate
 testdata/verifier/baseline.json            G4: committed verifier cost per pinned kernel
 testdata/scripts/verifier-table.sh         G4: program × kernel verifier table for the run summary
+testdata/scripts/helm-kind-install.sh      G8: chart install on kind with PSA baseline as the default
 agent/internal/responder/*_test.go          G1: isolation — every mode, skip guards, mute, idempotency, retry, concurrency, report callback, NetworkPolicy spec (fake clientset, -race)
 console/backend/api/quarantine_test.go      G1: quarantine ingest + read API
 test/e2e/isolation_test.go                  G5: TestIsolation — quarantine label + deny-all NetworkPolicy on attackers, zero benign false positives, via the isolate overlay

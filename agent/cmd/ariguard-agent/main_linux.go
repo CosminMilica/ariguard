@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -170,6 +171,7 @@ func run(log *slog.Logger) error {
 	policyPubkey := flag.String("policy-pubkey", "", "path to an ed25519 public key file; when set, every policy bundle (the --bundle file and control-plane pushes) must carry a valid signature before it is applied (C2). Empty: no verification")
 	learnMode := flag.Bool("learn", false, "learn-mode: emit full-syscall traces from this node's pods to the console for novel-chain mining (F11; needs --sink-url). Adds a second program per hook and extra load; off by default")
 	learnWindow := flag.Duration("learn-window", 10*time.Second, "learn-mode: idle gap after which a per-process syscall trace is closed and posted")
+	protectedNamespaces := flag.String("protected-namespaces", "ariguard-system", "comma-separated namespaces autonomous isolation never touches (AriGuard's own), in addition to kube-system, kube-public and kube-node-lease")
 	flag.Parse()
 	if *objectPath == "" || *bundlePath == "" {
 		flag.Usage()
@@ -239,6 +241,8 @@ func run(log *slog.Logger) error {
 	if err := obj.Attach(); err != nil {
 		return err
 	}
+	health := metrics.NewHealth()
+	health.SetAttached(obj.HooksAttached())
 
 	var progs map[string]*ebpf.Program
 	if *bpfStats {
@@ -409,6 +413,7 @@ func run(log *slog.Logger) error {
 	}, func(ns, pod string) {
 		snk.Release(context.Background(), ns, pod)
 	}, log)
+	rsp.Protect(strings.Split(*protectedNamespaces, ",")...)
 	if rsp != nil {
 		log.Info("autonomous workload isolation enabled", "mode", isolateMode.String(), "fallback", isolateFb.String())
 		go rsp.ReleaseLoop(ctx, muteInterval)
@@ -443,7 +448,7 @@ func run(log *slog.Logger) error {
 			if err := metrics.Serve(ctx, *metricsAddr, metricmap.Reader{
 				M: obj.Maps.Metrics, Pods: obj.Maps.Pods, State: obj.Maps.State,
 				Names: &names, Resolver: pods, Node: node, Progs: progs,
-			}); err != nil {
+			}, health); err != nil {
 				// A metrics-endpoint failure must not shut down the whole agent (M7): losing
 				// observability is not a reason to stop detection/enforcement. Log and carry on;
 				// the other workers (and the kernel dataplane) keep running.
@@ -499,7 +504,7 @@ func run(log *slog.Logger) error {
 	}
 
 	log.Info("streaming audit", "out", *auditOut)
-	err = ringbuf.Stream(ctx, obj.Maps.Audit, obj.Maps.Ppid, obj.Maps.ConnDst, obj.Maps.Path, obj.Maps.Argv, out, &names, pods, rsp, markThreat, log)
+	err = ringbuf.Stream(ctx, obj.Maps.Audit, obj.Maps.Ppid, obj.Maps.ConnDst, obj.Maps.Path, obj.Maps.Argv, out, &names, pods, rsp, markThreat, health.Beat, log)
 	stop()
 	return err
 }
