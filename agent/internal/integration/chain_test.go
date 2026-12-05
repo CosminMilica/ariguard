@@ -308,12 +308,7 @@ func setup(t *testing.T) *harness {
 // loads the BPF object. Shared by setup() and the behavioral gate.
 func loadObject(t *testing.T) *loader.Object {
 	t.Helper()
-	if os.Geteuid() != 0 {
-		if os.Getenv("ARIGUARD_REQUIRE_OBJECT") != "" {
-			t.Fatal("integration tests need root")
-		}
-		t.Skip("integration tests need root")
-	}
+	requireRoot(t)
 	root := repoRoot(t)
 	objPath := envOr("ARIGUARD_OBJECT", filepath.Join(root, "bin", "ariguard.bpf.o"))
 	obj, err := loader.Load(objPath, true, slog.New(slog.NewTextHandler(io.Discard, nil)))

@@ -1,6 +1,6 @@
 .PHONY: image kind-load help dev-up kubeconfig dev-down build build-bpf build-agent build-go build-compiler proto golden deploy load-policy demo-escape test fmt clean \
 	cover ci ci-hygiene ci-unit ci-contract ci-bpf ci-kernel ci-kernel-host compile-gen ci-rulegen ci-rulegen-host ci-e2e ci-security \
-	ci-helm ci-version chart-package
+	ci-helm ci-version chart-package verifier-baseline verifier-baseline-ci
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}'
@@ -161,11 +161,30 @@ ci-contract: golden ## G2: generated artifacts fresh, contracts unbroken
 ci-bpf: build-bpf ## G3: BPF object builds, ABI matches its BTF, instruction budget
 	$(OBJECT_ENV) go test -count=1 ./pkg/fsm ./agent/internal/loader
 
-ci-kernel: ## G4: load + chain tests on KERNEL in a VM (vimto; needs bin/ariguard.bpf.o)
-	$(OBJECT_ENV) vimto -kernel :$(KERNEL) -- go test -tags integration -count=1 -v ./agent/internal/integration
+VERIFIER_DIR      := $(CURDIR)/bin/verifier
+VERIFIER_BASELINE := testdata/verifier/baseline.json
+VERIFIER_KERNELS  := 5.15 6.1 6.6 6.12
 
-ci-kernel-host: ## G4: load + chain tests on the running kernel (sudo; needs bin/ariguard.bpf.o)
-	$(OBJECT_ENV) go test -exec 'sudo -E' -tags integration -count=1 -v ./agent/internal/integration
+ci-kernel: ## G4: load + chain tests + verifier stats on KERNEL in a VM (vimto; needs bin/ariguard.bpf.o)
+	$(OBJECT_ENV) ARIGUARD_KERNEL=$(KERNEL) ARIGUARD_VERIFIER_OUT=$(VERIFIER_DIR)/$(KERNEL).json \
+		vimto -kernel :$(KERNEL) -- go test -tags integration -count=1 -v ./agent/internal/integration
+
+ci-kernel-host: ## G4: load + chain tests + verifier stats on the running kernel (sudo; needs bin/ariguard.bpf.o)
+	$(OBJECT_ENV) ARIGUARD_KERNEL=host ARIGUARD_VERIFIER_OUT=$(VERIFIER_DIR)/host.json \
+		go test -exec 'sudo -E' -tags integration -count=1 -v ./agent/internal/integration
+
+verifier-baseline: ## Rewrite the verifier baseline from vimto runs on VERIFIER_KERNELS (needs bin/ariguard.bpf.o)
+	@for k in $(VERIFIER_KERNELS); do \
+		$(OBJECT_ENV) ARIGUARD_KERNEL=$$k ARIGUARD_VERIFIER_UPDATE=1 vimto -kernel :$$k -- \
+			go test -tags integration -count=1 -run '^TestVerifierStats$$' ./agent/internal/integration || exit 1; \
+	done
+
+verifier-baseline-ci: ## Rewrite the verifier baseline from the verifier-* artifacts of CI run RUN (gh, jq)
+	@test -n "$(RUN)" || { echo "usage: make verifier-baseline-ci RUN=<run id>"; exit 1; }
+	rm -rf bin/verifier-ci && mkdir -p $(dir $(VERIFIER_BASELINE))
+	gh run download $(RUN) -p 'verifier-*' -D bin/verifier-ci
+	jq -S -s 'map(select(.baselined) | {(.kernel): ([.programs[] | select(.insns != null) | {(.program): {insns, peak_states}}] | add)}) | add' \
+		bin/verifier-ci/*/*.json > $(VERIFIER_BASELINE)
 
 GEN_SIGMA_DIR := compiler/rules/sigma/generated
 GEN_BUNDLE    := $(CURDIR)/bin/gen.bin

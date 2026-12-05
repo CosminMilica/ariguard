@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"unsafe"
@@ -63,15 +64,7 @@ func Load(path string, deny bool, log *slog.Logger) (*Object, error) {
 	if err != nil {
 		return nil, fmt.Errorf("parse object %s: %w", path, err)
 	}
-	var lsmNames []string
-	for name, p := range spec.Programs {
-		if strings.HasPrefix(name, ProgramPrefix) {
-			p.Type = ebpf.TracePoint
-		}
-		if strings.HasPrefix(name, LSMProgramPrefix) {
-			lsmNames = append(lsmNames, name)
-		}
-	}
+	lsmNames := prepareSpec(spec)
 	if len(lsmNames) > 0 {
 		switch {
 		case !deny:
@@ -85,14 +78,8 @@ func Load(path string, deny bool, log *slog.Logger) (*Object, error) {
 				delete(spec.Programs, name)
 			}
 		default:
-			kspec, kerr := btf.LoadKernelSpec()
-			for _, name := range lsmNames {
-				p := spec.Programs[name]
-				var fn *btf.Func
-				if kerr != nil || kspec.TypeByName("bpf_lsm_"+p.AttachTo, &fn) != nil {
-					log.Warn("LSM hook unavailable on this kernel, deny for it disabled", "hook", p.AttachTo)
-					delete(spec.Programs, name)
-				}
+			for _, hook := range dropMissingLSM(spec, lsmNames) {
+				log.Warn("LSM hook unavailable on this kernel, deny for it disabled", "hook", hook)
 			}
 		}
 	}
@@ -140,6 +127,79 @@ func Load(path string, deny bool, log *slog.Logger) (*Object, error) {
 		*r.dst = m
 	}
 	return o, nil
+}
+
+// prepareSpec retypes the sw_ programs as tracepoints and returns the lsm_ program names.
+func prepareSpec(spec *ebpf.CollectionSpec) []string {
+	var lsmNames []string
+	for name, p := range spec.Programs {
+		if strings.HasPrefix(name, ProgramPrefix) {
+			p.Type = ebpf.TracePoint
+		}
+		if strings.HasPrefix(name, LSMProgramPrefix) {
+			lsmNames = append(lsmNames, name)
+		}
+	}
+	return lsmNames
+}
+
+// dropMissingLSM deletes the lsm_ programs whose bpf_lsm_<hook> BTF this kernel lacks
+// and returns the dropped program names mapped to their hooks.
+func dropMissingLSM(spec *ebpf.CollectionSpec, lsmNames []string) map[string]string {
+	dropped := map[string]string{}
+	kspec, kerr := btf.LoadKernelSpec()
+	for _, name := range lsmNames {
+		p := spec.Programs[name]
+		var fn *btf.Func
+		if kerr != nil || kspec.TypeByName("bpf_lsm_"+p.AttachTo, &fn) != nil {
+			dropped[name] = p.AttachTo
+			delete(spec.Programs, name)
+		}
+	}
+	return dropped
+}
+
+// VerifierStats loads each program of the object at path on its own, with the same spec
+// fix-ups as Load and every lsm_ program the kernel has BTF for, and returns what the
+// verifier reports. A program that fails to load is returned with Error set.
+func VerifierStats(path string) ([]ProgramStats, error) {
+	if err := rlimit.RemoveMemlock(); err != nil {
+		return nil, fmt.Errorf("remove memlock rlimit: %w", err)
+	}
+	spec, err := ebpf.LoadCollectionSpec(path)
+	if err != nil {
+		return nil, fmt.Errorf("parse object %s: %w", path, err)
+	}
+	var stats []ProgramStats
+	for name, hook := range dropMissingLSM(spec, prepareSpec(spec)) {
+		stats = append(stats, ProgramStats{Program: name, Skipped: "no bpf_lsm_" + hook + " BTF"})
+	}
+	for name := range spec.Programs {
+		stats = append(stats, programStats(spec, name))
+	}
+	slices.SortFunc(stats, func(a, b ProgramStats) int { return strings.Compare(a.Program, b.Program) })
+	return stats, nil
+}
+
+func programStats(spec *ebpf.CollectionSpec, name string) ProgramStats {
+	one := spec.Copy()
+	for n := range one.Programs {
+		if n != name {
+			delete(one.Programs, n)
+		}
+	}
+	coll, err := ebpf.NewCollectionWithOptions(one, ebpf.CollectionOptions{
+		Programs: ebpf.ProgramOptions{LogLevel: ebpf.LogLevelStats},
+	})
+	if err != nil {
+		return ProgramStats{Program: name, Error: err.Error()}
+	}
+	defer coll.Close()
+	insns, peak, err := ParseVerifierStats(coll.Programs[name].VerifierLog)
+	if err != nil {
+		return ProgramStats{Program: name, Error: err.Error()}
+	}
+	return ProgramStats{Program: name, Insns: insns, PeakStates: peak}
 }
 
 // Attach attaches every sw_<hook> program to syscalls/sys_enter_<hook>.
