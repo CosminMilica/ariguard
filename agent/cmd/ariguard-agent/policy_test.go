@@ -82,6 +82,20 @@ func newTestPolicy(t *testing.T, cfg config) (*policyComponent, *fakeMaps) {
 	return p, m
 }
 
+func TestNewPolicyWritesDeny(t *testing.T) {
+	path := writeFile(t, t.TempDir(), "p.bin", golden(t, "policy.bin"))
+	for _, deny := range []bool{false, true} {
+		p, m := newTestPolicy(t, config{bundlePath: path, deny: deny})
+		if got := m.policies[len(m.policies)-1].Deny; (got == 1) != deny {
+			t.Errorf("deny=%v: kernel Deny = %d", deny, got)
+		}
+		p.setMode(true)
+		if got := m.policies[len(m.policies)-1].Deny; (got == 1) != deny {
+			t.Errorf("deny=%v: Deny lost on a mode switch (%d)", deny, got)
+		}
+	}
+}
+
 func TestNewPolicyAppliesBundle(t *testing.T) {
 	data := golden(t, "policy.bin")
 	path := writeFile(t, t.TempDir(), "policy.bin", data)
@@ -178,7 +192,7 @@ func TestPushSwapsAndRollsBack(t *testing.T) {
 
 func TestApplySwapRollbackFails(t *testing.T) {
 	m := &fakeMaps{fail: true}
-	b, applied, err := applySwap(m, &audit.Names{}, golden(t, "policy-full.bin"), false, golden(t, "policy.bin"), false, quietLog())
+	b, applied, err := applySwap(m, &audit.Names{}, golden(t, "policy-full.bin"), false, false, golden(t, "policy.bin"), false, quietLog())
 	if err == nil || applied || b.Meta.Rules != nil {
 		t.Errorf("got applied=%v err=%v rules=%v; want a failed, empty swap", applied, err, b.Meta.Rules)
 	}

@@ -25,6 +25,15 @@ import (
 // verifier cost is unchanged because handle() is untouched.
 const maxInstructions = 880
 
+// recheckPrograms are the S.2 LSM programs. Their size includes the global functions they call
+// (ag_rc_binding, ag_catch_up, ag_finish, ag_normalise), which the verifier checks once each.
+var recheckPrograms = map[string]bool{
+	"lsm_file_open": true, "lsm_bprm_check": true, "lsm_socket_connect": true, "lsm_unix_connect": true,
+}
+
+// maxRecheckInstructions caps the recheckPrograms (1,268-1,997 when added).
+const maxRecheckInstructions = 2048
+
 func loadSpec(t *testing.T) *ebpf.CollectionSpec {
 	t.Helper()
 	path := os.Getenv("ARIGUARD_OBJECT")
@@ -81,9 +90,37 @@ func TestInstructionBudget(t *testing.T) {
 			continue
 		}
 		n := len(p.Instructions)
+		budget := maxInstructions
+		if recheckPrograms[name] {
+			budget = maxRecheckInstructions
+		}
 		t.Logf("%s: %d instructions", name, n)
-		if n > maxInstructions {
-			t.Errorf("%s: %d instructions, budget %d", name, n, maxInstructions)
+		if n > budget {
+			t.Errorf("%s: %d instructions, budget %d", name, n, budget)
+		}
+	}
+}
+
+func TestRecheckContract(t *testing.T) {
+	spec := loadSpec(t)
+	for hook, name := range RecheckPrograms {
+		p, ok := spec.Programs[name]
+		if !ok {
+			t.Errorf("program %s missing", name)
+			continue
+		}
+		if want := "tracepoint/syscalls/" + hooks.Tracepoint(hook); p.SectionName != want {
+			t.Errorf("%s: section %s, want %s", name, p.SectionName, want)
+		}
+		for _, c := range RecheckConsumers[hook] {
+			if _, ok := spec.Programs[c]; !ok {
+				t.Errorf("consumer %s of %s missing", c, name)
+			}
+		}
+	}
+	for _, f := range RecheckFields {
+		if _, ok := spec.Variables[f.Var]; !ok {
+			t.Errorf("global %s missing from .rodata", f.Var)
 		}
 	}
 }

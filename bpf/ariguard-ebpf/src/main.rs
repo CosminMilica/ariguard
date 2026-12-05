@@ -8,22 +8,24 @@
 
 use ariguard_common::{
     ArgvVal, AuditRecord, ConnDst, FsmKey, FsmState, HookBindings, LearnRecord, PathVal, Policy,
-    Rule, Transition, ACTION_DENY, ACTION_KILL, ACTION_OBSERVE, ARG_ANY, ARG_EQ, ARG_LE, ARG_LEN,
-    ARG_MASK_ANY, ARG_MASK_NONE, EVENT_UNREADABLE, HOOK_BPF, HOOK_CONNECT, HOOK_DUP2, HOOK_DUP3,
-    HOOK_EXECVE, HOOK_EXECVEAT, HOOK_FINIT_MODULE, HOOK_FSMOUNT, HOOK_INIT_MODULE,
-    HOOK_MEMFD_CREATE, HOOK_MOUNT, HOOK_MOVE_MOUNT, HOOK_OPENAT, HOOK_PTRACE, HOOK_SETNS,
-    HOOK_UNSHARE, MAX_ARGS, MAX_BINDINGS_PER_HOOK, MAX_RULES, MAX_TRACKED_WORKLOADS,
-    MAX_TRANSITIONS, PATH_ANY, PATH_INET, PATH_PREFIX, PATH_SUN_PREFIX, PATTERN_LEN, RULE_NONE,
-    SCOPE_PROCESS, STATE_INITIAL,
+    Rule, Transition, ACTION_DENY, ACTION_KILL, ACTION_OBSERVE, ACTION_TOCTOU_MISMATCH, ARG_ANY,
+    ARG_EQ, ARG_LE, ARG_LEN, ARG_MASK_ANY, ARG_MASK_NONE, EVENT_UNREADABLE, HOOK_BPF, HOOK_CONNECT,
+    HOOK_DUP2, HOOK_DUP3, HOOK_EXECVE, HOOK_EXECVEAT, HOOK_FINIT_MODULE, HOOK_FSMOUNT,
+    HOOK_INIT_MODULE, HOOK_MEMFD_CREATE, HOOK_MOUNT, HOOK_MOVE_MOUNT, HOOK_OPENAT, HOOK_PTRACE,
+    HOOK_SETNS, HOOK_UNSHARE, MAX_ARGS, MAX_BINDINGS_PER_HOOK, MAX_RULES, MAX_SYSCALL_ARGS,
+    MAX_TRACKED_WORKLOADS, MAX_TRANSITIONS, PATH_ANY, PATH_INET, PATH_PREFIX, PATH_SUN_PREFIX,
+    PATTERN_LEN, RULE_NONE, SCOPE_PROCESS, STATE_INITIAL,
 };
 use aya_ebpf::{
     btf_maps::{Array, LruHashMap, PerCpuArray, RingBuf},
     helpers::{
         bpf_get_current_cgroup_id, bpf_get_current_comm, bpf_get_current_pid_tgid,
-        bpf_ktime_get_ns, bpf_probe_read_user, bpf_probe_read_user_str_bytes, bpf_send_signal,
+        bpf_ktime_get_ns, bpf_probe_read_kernel, bpf_probe_read_kernel_str_bytes,
+        bpf_probe_read_user, bpf_probe_read_user_str_bytes, bpf_send_signal,
     },
     macros::{btf_map, lsm, tracepoint},
     programs::{LsmContext, TracePointContext},
+    EbpfContext,
 };
 
 #[unsafe(no_mangle)]
@@ -59,13 +61,14 @@ const EPERM: i32 = 1;
 const DENY_TOKEN_TTL_NS: u64 = 1_000_000_000;
 
 // AG_METRICS per-CPU counters; indices mirror pkg/fsm (events, kills, audit_dropped, denies,
-// read_failed).
-const NUM_METRICS: usize = 5;
+// read_failed, toctou_mismatches).
+const NUM_METRICS: usize = 6;
 const METRIC_EVENTS: u32 = 0;
 const METRIC_KILLS: u32 = 1;
 const METRIC_AUDIT_DROPPED: u32 = 2;
 const METRIC_DENIES: u32 = 3;
 const METRIC_READ_FAILED: u32 = 4;
+const METRIC_TOCTOU: u32 = 5;
 
 #[btf_map]
 static AG_POLICY: Array<Policy, 1> = Array::new();
@@ -117,6 +120,59 @@ struct DenyToken {
 
 #[btf_map]
 static AG_DENY: LruHashMap<u64, DenyToken, { MAX_TRACKED_WORKLOADS as usize }> = LruHashMap::new();
+
+// What sys_enter saw for a syscall whose pointer predicates an LSM hook re-checks on the kernel's
+// copy (S.2, TOCTOU), keyed by pid_tgid. Written by sw_<hook>_recheck, which the agent attaches
+// before sw_<hook> on the same tracepoint; advance() then sets bit r of `done` for every rule it
+// advances (nothing more: on 5.15 any branch added to advance() doubles the sw_* verifier cost).
+// `args` are the raw syscall argument registers: they cannot be swapped, so the LSM side evaluates
+// the scalar predicates on them and only re-reads the pointer ones from the kernel's copy.
+// Internal: no Go mirror.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Recheck {
+    hook: u32,
+    done: u32,
+    ts_jiffies: u64,
+    args: [u64; MAX_SYSCALL_ARGS as usize],
+}
+
+#[btf_map]
+static AG_RECHECK: LruHashMap<u64, Recheck, { MAX_TRACKED_WORKLOADS as usize }> = LruHashMap::new();
+
+// Kernel struct offsets for the S.2 LSM programs, resolved by the agent from the running kernel's
+// BTF and set in .rodata before load (no CO-RE in Aya, see docs/spikes/e0.3-ev-exec.md). The
+// verifier treats frozen .rodata as constants. OFF_UNSET leaves the hook on today's behaviour.
+const OFF_UNSET: u32 = u32::MAX;
+#[unsafe(no_mangle)]
+static AG_OFF_FILE_F_PATH: u32 = OFF_UNSET;
+#[unsafe(no_mangle)]
+static AG_OFF_BPRM_FILE: u32 = OFF_UNSET;
+#[unsafe(no_mangle)]
+static AG_OFF_BPRM_FILENAME: u32 = OFF_UNSET;
+#[unsafe(no_mangle)]
+static AG_OFF_UNIX_SOCK_ADDR: u32 = OFF_UNSET;
+#[unsafe(no_mangle)]
+static AG_OFF_UNIX_ADDRESS_NAME: u32 = OFF_UNSET;
+
+// A record older than this belongs to an earlier syscall whose LSM hook never ran: 5 s at HZ=1000,
+// up to 50 s at HZ=100. Records are also marked used and overwritten per syscall.
+const RECHECK_TTL_JIFFIES: u64 = 5_000;
+const KBUF_LEN: usize = 4096;
+// AG_RECHECK.hook once the LSM side has used the record: never a real hook.
+const HOOK_NONE: u32 = u32::MAX;
+// Exec names are normalised from their first NAME_LEN bytes; patterns are at most 31.
+const NAME_LEN: usize = 64;
+const AF_UNIX: u16 = 1;
+
+// Kernel-side views for the re-check: [0] = d_path / peer socket name, [1] = raw exec name.
+#[btf_map]
+static AG_KBUF: PerCpuArray<[u8; KBUF_LEN], 2> = PerCpuArray::new();
+
+// The record's argument registers, copied once per re-check so each binding reads an array slot
+// instead of hashing AG_RECHECK again. LSM programs run with migration disabled.
+#[btf_map]
+static AG_RCARGS: PerCpuArray<[u64; MAX_SYSCALL_ARGS as usize], 1> = PerCpuArray::new();
 
 // child tgid -> parent tgid, populated synchronously on fork. The agent reads it to attach
 // process ancestry (ppid) to audit events — no task_struct walk, so this stays verifier-cheap
@@ -249,6 +305,72 @@ pub fn sw_mount(ctx: TracePointContext) -> u32 {
 pub fn sw_execve(ctx: TracePointContext) -> u32 {
     stash_path(&ctx, HOOK_EXECVE, 0); // execve(filename, argv, envp): filename is arg0
     handle(&ctx, HOOK_EXECVE)
+}
+
+// S.2: one per hook whose pointer predicates an LSM hook re-checks. A separate program, like
+// sw_execve_argv, so the record write stays out of handle(): on 5.15 any code added around its
+// binding loop multiplies the verifier's states. The LSM side treats a missing record as "not
+// this syscall" (kernel-internal opens, io_uring).
+macro_rules! recheck_prog {
+    ($name:ident, $tp:literal, $hook:expr, $nargs:literal) => {
+        #[tracepoint(category = "syscalls", name = $tp)]
+        pub fn $name(ctx: TracePointContext) -> u32 {
+            record_recheck(&ctx, $hook, $nargs);
+            0
+        }
+    };
+}
+
+// The last argument is the syscall's argument count: the tracepoint record holds exactly that
+// many slots, and the kernel refuses to attach a program that reads past it.
+recheck_prog!(sw_openat_recheck, "sys_enter_openat", HOOK_OPENAT, 4);
+recheck_prog!(sw_execve_recheck, "sys_enter_execve", HOOK_EXECVE, 3);
+recheck_prog!(sw_execveat_recheck, "sys_enter_execveat", HOOK_EXECVEAT, 5);
+recheck_prog!(sw_connect_recheck, "sys_enter_connect", HOOK_CONNECT, 3);
+
+#[inline(always)]
+fn record_recheck(ctx: &TracePointContext, hook: u32, nargs: usize) {
+    match AG_POLICY.get_ptr(0) {
+        Some(pp) if unsafe { (*pp).num_rules } != 0 => {}
+        _ => return,
+    }
+    if unsafe { bpf_get_current_cgroup_id() } == ROOT_CGROUP_ID {
+        return;
+    }
+    let pid_tgid = bpf_get_current_pid_tgid();
+    // Jiffies: the TTL only needs tick resolution, and a precise clock read cost more than the rest
+    // of this program on an arm64 VM (the coarse ns clock is not allowed in tracepoint programs).
+    let ts_jiffies = unsafe { aya_ebpf::helpers::generated::bpf_jiffies64() };
+    // Direct loads from the tracepoint context (ctx->args[i]), up to the syscall's own argument
+    // count: read_arg goes through bpf_probe_read_kernel, six of which cost more than the rest of
+    // this program.
+    let base = ctx.as_ptr() as *const u64;
+    let arg = |i: usize| -> u64 {
+        if i < nargs {
+            unsafe { core::ptr::read_volatile(base.add(ARG_BASE / 8 + i)) }
+        } else {
+            0
+        }
+    };
+    let args = [arg(0), arg(1), arg(2), arg(3), arg(4), arg(5)];
+    // Updated in place: an LRU insert allocates a new element on every call, which cost more
+    // than the rest of the openat path. A thread's entry is created once and reused.
+    if let Some(rc) = AG_RECHECK.get_ptr_mut(&pid_tgid) {
+        unsafe {
+            (*rc).hook = hook;
+            (*rc).done = 0;
+            (*rc).ts_jiffies = ts_jiffies;
+            (*rc).args = args;
+        }
+    } else {
+        let rc = Recheck {
+            hook,
+            done: 0,
+            ts_jiffies,
+            args,
+        };
+        let _ = AG_RECHECK.insert(&pid_tgid, &rc, 0);
+    }
 }
 
 // argv capture runs as a SECOND program on the same tracepoint, separate from sw_execve, so its
@@ -450,11 +572,8 @@ fn state_is(key: &FsmKey, state: u32) -> bool {
 // touches only global maps/helpers, so it is subprogram-safe on 5.15.
 //
 // advance does NOT call bpf_send_signal: it returns whether the caller must SIGKILL (the committed
-// action is KILL under enforcement) so the kill stays in handle()'s tracepoint context. bpf-linker
-// places this subprogram in a shared .text section; the BPF LSM programs (lsm_sb_mount/move_mount)
-// pull it in at link time, and bpf_send_signal is not permitted in BPF_PROG_TYPE_LSM on 5.15, so its
-// presence in advance made the whole LSM program fail to verify — the loader then silently skipped
-// the LSM attach and the DENY path went dead. Keeping send_signal out of advance keeps it LSM-safe.
+// action is KILL under enforcement), and the caller sends it: handle() in the tracepoint, or
+// ag_finish() for the S.2 catch-up in an LSM program.
 #[inline(never)]
 fn advance(rule: u32, event: u32, hook_kill: u32, cgroup_id: u64, tgid: u32) -> bool {
     // BPF bpf-to-bpf calls pass at most 5 scalar args in registers (r1-r5); a 6th goes on the callee
@@ -462,6 +581,13 @@ fn advance(rule: u32, event: u32, hook_kill: u32, cgroup_id: u64, tgid: u32) -> 
     // rides in its top bit — keeping advance at 5 args with no behaviour change.
     let can_kill = (hook_kill >> 31) != 0;
     let hook = hook_kill & 0x7fff_ffff;
+    // S.2: tell the LSM re-check that this rule already advanced in this syscall. A stale record
+    // from an earlier syscall of this thread gets the bit too; the LSM side ignores it by hook/ts.
+    if rule < MAX_RULES {
+        if let Some(rc) = AG_RECHECK.get_ptr_mut(&bpf_get_current_pid_tgid()) {
+            unsafe { (*rc).done |= 1 << rule };
+        }
+    }
     let Some(rp) = AG_RULES.get_ptr(rule) else {
         return false;
     };
@@ -597,6 +723,10 @@ fn lsm_verdict(hook: u32) -> i32 {
     if token.hook != hook {
         return 0;
     }
+    match AG_POLICY.get_ptr(0) {
+        Some(pp) if unsafe { (*pp).deny } == 1 => {}
+        _ => return 0,
+    }
     let now = unsafe { bpf_ktime_get_ns() };
     if now.wrapping_sub(token.ts_ns) > DENY_TOKEN_TTL_NS {
         return 0;
@@ -638,6 +768,496 @@ pub fn lsm_sb_mount(_ctx: LsmContext) -> i32 {
 #[lsm(hook = "move_mount")]
 pub fn lsm_move_mount(_ctx: LsmContext) -> i32 {
     lsm_verdict(HOOK_MOVE_MOUNT)
+}
+
+// ---- S.2: re-check pointer predicates on the kernel's copy (TOCTOU) ----------------------------
+//
+// Each LSM program reads the kernel's copy of the pointer argument into AG_KBUF, then walks the
+// hook's bindings. The per-binding work and the final verdict are global functions with scalar
+// arguments: the verifier checks a global function once, on its own, instead of once per state
+// that reaches the call, which keeps these programs inside the 5.15 budget. No struct or array is
+// copied or zero-filled: those become calls to the object's global memcpy/memset, which 5.15
+// rejects.
+
+#[inline(always)]
+fn off(v: &u32) -> Option<u64> {
+    let o = unsafe { core::ptr::read_volatile(v) };
+    if o == OFF_UNSET {
+        None
+    } else {
+        Some(o as u64)
+    }
+}
+
+// Takes this thread's record if it belongs to `hook` (or `alt`) and is fresh: marks it used
+// (HOOK_NONE, so a second LSM call in the same syscall, e.g. overlayfs opening the backing file,
+// ignores it), copies its argument registers to AG_RCARGS and returns (hook, done). The lookup
+// comes first: file_open fires on every open, and only openat syscalls seen by sys_enter carry a
+// record.
+#[inline(always)]
+fn take_recheck(hook: u32, alt: u32) -> Option<(u32, u32)> {
+    let rc = AG_RECHECK.get_ptr_mut(&bpf_get_current_pid_tgid())?;
+    let (rhook, done, ts) = unsafe { ((*rc).hook, (*rc).done, (*rc).ts_jiffies) };
+    if rhook != hook && rhook != alt {
+        return None;
+    }
+    unsafe { (*rc).hook = HOOK_NONE };
+    let now = unsafe { aya_ebpf::helpers::generated::bpf_jiffies64() };
+    if now.wrapping_sub(ts) > RECHECK_TTL_JIFFIES {
+        return None;
+    }
+    let out = AG_RCARGS.get_ptr_mut(0)?;
+    unsafe {
+        for k in 0..MAX_SYSCALL_ARGS as usize {
+            core::ptr::write_volatile(&mut (*out)[k], core::ptr::read_volatile(&(*rc).args[k]));
+        }
+    }
+    Some((rhook, done))
+}
+
+// Without a kernel view (unreadable path, missing offset) the sys_enter decision stands, so a
+// path the LSM side cannot read never switches a deny off.
+#[inline(always)]
+fn fallback(hook: u32) -> i32 {
+    lsm_verdict(hook)
+}
+
+// d_path of `file` into AG_KBUF[0]; the string length (no NUL), None if unreadable.
+#[inline(always)]
+fn d_path(file: u64) -> Option<u64> {
+    let o = off(&AG_OFF_FILE_F_PATH)?;
+    if file == 0 {
+        return None;
+    }
+    let buf = AG_KBUF.get_ptr_mut(0)?;
+    let n = unsafe {
+        aya_ebpf::helpers::generated::bpf_d_path(
+            (file + o) as *const aya_ebpf::bindings::path,
+            buf as *mut _,
+            KBUF_LEN as u32,
+        )
+    };
+    if n <= 1 {
+        return None;
+    }
+    Some(n as u64 - 1)
+}
+
+// Normalises the exec name in AG_KBUF[1] in place and returns its length (at most PATTERN_LEN - 1,
+// the longest pattern): each pass removes the first "//" or "/./" (or a trailing "/."). A single
+// write index that varies with the input would leave too many states per instruction for the
+// verifier; here each pass finds one position and shifts by a constant, so states stay flat.
+// NORM_PASSES bounds the anomalies handled; beyond that only the d_path view applies.
+const NORM_PASSES: usize = 8;
+
+#[unsafe(no_mangle)]
+#[inline(never)]
+pub extern "C" fn ag_normalise() -> u64 {
+    let Some(buf) = AG_KBUF.get_ptr_mut(1) else {
+        return 0;
+    };
+    let buf = unsafe { &mut *buf };
+    for _ in 0..NORM_PASSES {
+        let mut at = NAME_LEN;
+        let mut drop = 0usize;
+        for i in 0..NAME_LEN - 1 {
+            let c = buf[i];
+            if c == 0 {
+                break;
+            }
+            if c != b'/' {
+                continue;
+            }
+            let n = buf[i + 1];
+            if n == b'/' {
+                at = i;
+                drop = 1;
+                break;
+            }
+            if n == b'.' && (i + 2 >= NAME_LEN || buf[i + 2] == b'/' || buf[i + 2] == 0) {
+                at = i;
+                drop = 2;
+                break;
+            }
+        }
+        if at == NAME_LEN {
+            break;
+        }
+        // Starts at `at`: a `k >= at` test at every position would split the verifier's states.
+        let mut k = at;
+        while k < NAME_LEN - 2 {
+            let from = k + drop;
+            let v = if from < NAME_LEN { buf[from] } else { 0 };
+            unsafe { core::ptr::write_volatile(&mut buf[k], v) };
+            k += 1;
+        }
+    }
+    let mut len = 0u64;
+    for &c in buf.iter().take(PATTERN_LEN - 1) {
+        if c == 0 {
+            break;
+        }
+        len += 1;
+    }
+    len
+}
+
+// Kernel view, packed for the global functions: bits 0-15 = length in AG_KBUF[0], bits 16-31 =
+// length of the normalised name in AG_KBUF[1], VIEW_INET = outbound AF_INET destination.
+const VIEW_INET: u64 = 1 << 32;
+const RC_SCALAR: u32 = 1;
+const RC_KERNEL: u32 = 2;
+
+#[inline(always)]
+fn kprefix(slot: u32, len: u64, pattern: &[u8; PATTERN_LEN], plen: u32) -> bool {
+    let plen = plen as u64;
+    if plen == 0 || plen > len {
+        return false;
+    }
+    let Some(buf) = AG_KBUF.get_ptr(slot) else {
+        return false;
+    };
+    let buf = unsafe { &*buf };
+    for j in 0..PATTERN_LEN {
+        if (j as u64) < plen && buf[j] != pattern[j] {
+            return false;
+        }
+    }
+    true
+}
+
+#[inline(always)]
+fn args_match(op: u32, index: u32, value: u64) -> bool {
+    if op == ARG_ANY {
+        return true;
+    }
+    if index >= MAX_SYSCALL_ARGS {
+        return false;
+    }
+    let Some(args) = AG_RCARGS.get_ptr(0) else {
+        return false;
+    };
+    let v = unsafe { (*args)[index as usize] };
+    match op {
+        ARG_EQ => v == value,
+        ARG_LE => v <= value,
+        ARG_MASK_ANY => (v & value) != 0,
+        ARG_MASK_NONE => (v & value) == 0,
+        _ => false,
+    }
+}
+
+// Binding `i` of `hook` against the saved registers and the kernel view: 0 when its scalar
+// predicate fails, else (rule << 8) | RC_SCALAR for a binding without a pointer predicate, or
+// (rule << 8) | RC_KERNEL when its pointer predicate holds on the kernel copy.
+#[unsafe(no_mangle)]
+#[inline(never)]
+pub extern "C" fn ag_rc_binding(hook: u64, i: u64, view: u64) -> u32 {
+    let i = (i & 0xf) as usize;
+    if i >= MAX_BINDINGS_PER_HOOK {
+        return 0;
+    }
+    let Some(hb) = AG_BINDINGS.get_ptr((hook & 0xff) as u32) else {
+        return 0;
+    };
+    let b = unsafe { &(*hb).entries[i] };
+    let rule = b.rule;
+    if rule >= MAX_RULES {
+        return 0;
+    }
+    if !args_match(b.arg_op, b.arg_index, b.arg_value) {
+        return 0;
+    }
+    let hit = match b.path_kind {
+        PATH_ANY => return (rule << 8) | RC_SCALAR,
+        PATH_PREFIX => {
+            kprefix(0, view & 0xffff, &b.pattern, b.path_len)
+                || kprefix(1, (view >> 16) & 0xffff, &b.pattern, b.path_len)
+        }
+        PATH_SUN_PREFIX => kprefix(0, view & 0xffff, &b.pattern, b.path_len),
+        PATH_INET => (view & VIEW_INET) != 0,
+        _ => false,
+    };
+    if hit {
+        (rule << 8) | RC_KERNEL
+    } else {
+        0
+    }
+}
+
+#[inline(always)]
+fn audit_mismatch(cgroup_id: u64, tgid: u32, hook: u32, rule: u32, event: u32) {
+    bump_metric(METRIC_TOCTOU);
+    if let Some(mut entry) = AG_AUDIT.reserve(0) {
+        let comm = bpf_get_current_comm().unwrap_or([0u8; 16]);
+        entry.write(AuditRecord {
+            cgroup_id,
+            ts_ns: unsafe { bpf_ktime_get_ns() },
+            pid: tgid,
+            hook,
+            rule,
+            event,
+            from_state: 0,
+            to_state: 0,
+            action: ACTION_TOCTOU_MISMATCH,
+            enforced: 0,
+            comm,
+        });
+        entry.submit(0);
+    } else {
+        bump_metric(METRIC_AUDIT_DROPPED);
+    }
+}
+
+// Catch-up for binding `i`: the kernel copy matches but sys_enter did not advance its rule.
+// Audits the mismatch and advances the rule now; returns 1 when the transition kills.
+#[unsafe(no_mangle)]
+#[inline(never)]
+pub extern "C" fn ag_catch_up(hook: u64, i: u64, can_kill: u64) -> u32 {
+    let hook = (hook & 0xff) as u32;
+    let i = (i & 0xf) as usize;
+    if i >= MAX_BINDINGS_PER_HOOK {
+        return 0;
+    }
+    let Some(hb) = AG_BINDINGS.get_ptr(hook) else {
+        return 0;
+    };
+    let b = unsafe { &(*hb).entries[i] };
+    let (rule, event) = (b.rule, b.event);
+    if rule >= MAX_RULES {
+        return 0;
+    }
+    let cgroup_id = unsafe { bpf_get_current_cgroup_id() };
+    let tgid = (bpf_get_current_pid_tgid() >> 32) as u32;
+    audit_mismatch(cgroup_id, tgid, hook, rule, event);
+    bump_metric(METRIC_EVENTS);
+    advance(
+        rule,
+        event,
+        hook | (((can_kill & 1) as u32) << 31),
+        cgroup_id,
+        tgid,
+    ) as u32
+}
+
+// Verdict for the syscall: REFUSE refuses it (-EPERM), 0 allows it. On exec, rules sys_enter
+// advanced that the kernel copy does not support are decoys: audited, and a deny token they armed
+// is dropped instead of honoured. Exec only: there the kernel view includes the raw name, so a
+// pattern naming a symlink (/var/run -> /run) still matches; open and unix connect only have the
+// resolved path, which cannot tell a swapped string from a symlink, so sys_enter's decision stands.
+#[unsafe(no_mangle)]
+#[inline(never)]
+pub extern "C" fn ag_finish(hook: u64, done: u64, kernel: u64, scalar: u64, kill: u64) -> u32 {
+    let hook = (hook & 0xff) as u32;
+    let (done, kernel, scalar) = (done as u32, kernel as u32, scalar as u32);
+    let pid_tgid = bpf_get_current_pid_tgid();
+    let decoy = if hook == HOOK_EXECVE || hook == HOOK_EXECVEAT {
+        done & !kernel & !scalar
+    } else {
+        0
+    };
+    if decoy != 0 {
+        audit_decoys(hook, decoy);
+    }
+
+    let mut refuse = 0;
+    if let Some(t) = AG_DENY.get_ptr(&pid_tgid) {
+        let rule = unsafe { (*t).rule };
+        if rule < MAX_RULES && (decoy & (1 << rule)) != 0 {
+            let _ = AG_DENY.remove(&pid_tgid);
+        } else if lsm_verdict(hook) != 0 {
+            refuse = REFUSE;
+        }
+    }
+    if kill != 0 {
+        unsafe {
+            bpf_send_signal(SIGKILL);
+        }
+        bump_metric(METRIC_KILLS);
+        refuse = REFUSE;
+    }
+    refuse
+}
+
+// One mismatch audit per decoy rule, naming the event of its first pointer binding on this hook
+// whose scalar predicate holds: the binding sys_enter matched on user memory.
+#[inline(always)]
+fn audit_decoys(hook: u32, decoy: u32) {
+    let Some(hb) = AG_BINDINGS.get_ptr(hook) else {
+        return;
+    };
+    let count = unsafe { (*hb).count } as usize;
+    let cgroup_id = unsafe { bpf_get_current_cgroup_id() };
+    let tgid = (bpf_get_current_pid_tgid() >> 32) as u32;
+    let mut left = decoy;
+    for i in 0..MAX_BINDINGS_PER_HOOK {
+        if i >= count || left == 0 {
+            break;
+        }
+        let b = unsafe { &(*hb).entries[i] };
+        if b.rule >= MAX_RULES || b.path_kind == PATH_ANY || (left & (1 << b.rule)) == 0 {
+            continue;
+        }
+        if !args_match(b.arg_op, b.arg_index, b.arg_value) {
+            continue;
+        }
+        left &= !(1 << b.rule);
+        audit_mismatch(cgroup_id, tgid, hook, b.rule, b.event);
+    }
+}
+
+// ag_finish's "refuse" result. Not 1: LLVM sees ag_finish return only 0/1 and would compile
+// verdict() into `0 - r`, which the verifier cannot bound to the LSM range [-4095, 0].
+const REFUSE: u32 = 0xd1;
+
+// The LSM return value must be provably in [-4095, 0]; a global function's result is not.
+#[inline(always)]
+fn verdict(refuse: u32) -> i32 {
+    if refuse == REFUSE {
+        -EPERM
+    } else {
+        0
+    }
+}
+
+// Walks the hook's bindings on the kernel view; see ag_rc_binding / ag_catch_up / ag_finish.
+#[inline(always)]
+fn recheck(hook: u32, done: u32, view: u64) -> i32 {
+    let num_rules_enforce = match AG_POLICY.get_ptr(0) {
+        Some(pp) => unsafe { ((*pp).num_rules, (*pp).enforce) },
+        None => (0, 0),
+    };
+    let Some(hb) = AG_BINDINGS.get_ptr(hook) else {
+        return verdict(ag_finish(hook as u64, 0, 0, 0, 0));
+    };
+    if num_rules_enforce.0 == 0 {
+        return verdict(ag_finish(hook as u64, 0, 0, 0, 0));
+    }
+    let cgroup_id = unsafe { bpf_get_current_cgroup_id() };
+    let can_kill = (num_rules_enforce.1 == 1 && AG_PODS.get_ptr(&cgroup_id).is_some()) as u64;
+    let count = unsafe { (*hb).count };
+
+    let mut kernel: u32 = 0;
+    let mut scalar: u32 = 0;
+    let mut kill: u64 = 0;
+    for i in 0..MAX_BINDINGS_PER_HOOK as u32 {
+        if i >= count {
+            break;
+        }
+        let r = ag_rc_binding(hook as u64, i as u64, view);
+        if r == 0 {
+            continue;
+        }
+        let bit = 1u32 << ((r >> 8) & 0xf);
+        if (r & RC_SCALAR) != 0 {
+            scalar |= bit;
+            continue;
+        }
+        if (kernel & bit) != 0 {
+            continue;
+        }
+        kernel |= bit;
+        if (done & bit) == 0 && ag_catch_up(hook as u64, i as u64, can_kill) != 0 {
+            kill = 1;
+        }
+    }
+    verdict(ag_finish(
+        hook as u64,
+        done as u64,
+        kernel as u64,
+        scalar as u64,
+        kill,
+    ))
+}
+
+#[lsm(hook = "file_open")]
+pub fn lsm_file_open(ctx: LsmContext) -> i32 {
+    let Some((hook, done)) = take_recheck(HOOK_OPENAT, HOOK_OPENAT) else {
+        return 0;
+    };
+    let Some(a) = d_path(ctx.arg(0)) else {
+        return fallback(hook);
+    };
+    recheck(hook, done, a & 0xffff)
+}
+
+#[lsm(hook = "bprm_check_security")]
+pub fn lsm_bprm_check(ctx: LsmContext) -> i32 {
+    let Some((hook, done)) = take_recheck(HOOK_EXECVE, HOOK_EXECVEAT) else {
+        return 0;
+    };
+    let bprm: u64 = ctx.arg(0);
+    let (Some(of), Some(on)) = (off(&AG_OFF_BPRM_FILE), off(&AG_OFF_BPRM_FILENAME)) else {
+        return fallback(hook);
+    };
+    let file: u64 = unsafe { core::ptr::read_volatile((bprm + of) as *const u64) };
+    let Some(a) = d_path(file) else {
+        return fallback(hook);
+    };
+    let name: u64 = unsafe { core::ptr::read_volatile((bprm + on) as *const u64) };
+    let mut b = 0;
+    if let Some(buf) = AG_KBUF.get_ptr_mut(1) {
+        let buf = unsafe { &mut *buf };
+        if unsafe { bpf_probe_read_kernel_str_bytes(name as *const u8, &mut buf[..NAME_LEN]) }
+            .is_ok()
+        {
+            b = ag_normalise();
+        }
+    }
+    recheck(hook, done, (a & 0xffff) | ((b & 0xffff) << 16))
+}
+
+// AF_INET only: an AF_UNIX connect is re-checked by lsm_unix_connect against the name the server
+// bound, so its record is left in place here.
+#[lsm(hook = "socket_connect")]
+pub fn lsm_socket_connect(ctx: LsmContext) -> i32 {
+    let addr: u64 = ctx.arg(1);
+    let Ok(head) = (unsafe { bpf_probe_read_kernel::<[u8; 8]>(addr as *const [u8; 8]) }) else {
+        return 0;
+    };
+    let family = u16::from_ne_bytes([head[0], head[1]]);
+    if family == AF_UNIX {
+        return 0;
+    }
+    let Some((hook, done)) = take_recheck(HOOK_CONNECT, HOOK_CONNECT) else {
+        return 0;
+    };
+    let ip = u32::from_ne_bytes([head[4], head[5], head[6], head[7]]);
+    let inet = family == AF_INET && ip != 0 && (ip & 0xff) != 127;
+    recheck(hook, done, if inet { VIEW_INET } else { 0 })
+}
+
+// AF_UNIX stream connect: matches the name the server bound, so a relative path, a symlink or
+// "//" in the client's sun_path still resolves to the protected socket.
+#[lsm(hook = "unix_stream_connect")]
+pub fn lsm_unix_connect(ctx: LsmContext) -> i32 {
+    let Some((hook, done)) = take_recheck(HOOK_CONNECT, HOOK_CONNECT) else {
+        return 0;
+    };
+    let other: u64 = ctx.arg(1);
+    let (Some(oa), Some(on)) = (off(&AG_OFF_UNIX_SOCK_ADDR), off(&AG_OFF_UNIX_ADDRESS_NAME)) else {
+        return fallback(hook);
+    };
+    let Ok(uaddr) = (unsafe { bpf_probe_read_kernel::<u64>((other + oa) as *const u64) }) else {
+        return fallback(hook);
+    };
+    let Some(buf) = AG_KBUF.get_ptr_mut(0) else {
+        return fallback(hook);
+    };
+    let mut a = 0;
+    if uaddr != 0 {
+        let buf = unsafe { &mut *buf };
+        match unsafe {
+            bpf_probe_read_kernel_str_bytes(
+                (uaddr + on + SUN_PATH_OFF) as *const u8,
+                &mut buf[..108],
+            )
+        } {
+            Ok(s) => a = s.len() as u64,
+            Err(_) => return fallback(hook),
+        }
+    }
+    recheck(hook, done, a & 0xffff)
 }
 
 #[inline(always)]

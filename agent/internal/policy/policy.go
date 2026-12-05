@@ -27,6 +27,15 @@ func WithEnforce(enforce bool) Option {
 	}
 }
 
+// WithDeny sets Policy.Deny: true lets the LSM programs refuse a syscall with -EPERM (--deny).
+func WithDeny(deny bool) Option {
+	return func(p *fsm.Policy) {
+		if deny {
+			p.Deny = 1
+		}
+	}
+}
+
 // Apply loads b into the kernel maps without reloading programs; enforcement is off unless WithEnforce(true).
 //
 // Hot-swap protocol: zero AG_POLICY first (programs stop evaluating), rewrite rules,

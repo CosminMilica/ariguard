@@ -13,6 +13,9 @@ pub const ACTION_OBSERVE: u32 = 0;
 pub const ACTION_THROTTLE: u32 = 1;
 pub const ACTION_DENY: u32 = 2;
 pub const ACTION_KILL: u32 = 3;
+/// Audit-only: the sys_enter (user memory) and LSM (kernel copy) views of a pointer argument
+/// disagreed (TOCTOU, S.2). Never a transition action; bundles reject it.
+pub const ACTION_TOCTOU_MISMATCH: u32 = 4;
 
 /// Hook points: one `syscalls/sys_enter_<name>` tracepoint program each.
 /// Index into AG_BINDINGS.
@@ -149,11 +152,14 @@ pub struct Rule {
 
 /// AG_POLICY[0]. `num_rules` = 0 means no policy (programs return at once).
 /// `enforce` = 1 applies mitigations; 0 is detect-only (dry run).
+/// `deny` = 1 lets the LSM programs refuse a syscall with -EPERM (the agent's --deny).
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Policy {
     pub num_rules: u32,
     pub enforce: u32,
+    pub deny: u32,
+    pub _pad: u32,
 }
 
 /// Emitted to AG_AUDIT when a state changes or the action is not observe.

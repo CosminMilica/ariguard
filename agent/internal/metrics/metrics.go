@@ -5,8 +5,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 )
@@ -18,6 +20,9 @@ type Counters struct {
 	Denies       uint64
 	AuditDropped uint64
 	ReadFailed   uint64
+	Toctou       uint64
+	// Recheck is the S.2 TOCTOU re-check coverage level per hook (kernel, partial, user).
+	Recheck map[string]string
 }
 
 // Reader returns the current counters.
@@ -103,8 +108,15 @@ func Format(c Counters) string {
 		{"ariguard_denies_total", "Operations denied (-EPERM) by enforcement.", c.Denies},
 		{"ariguard_audit_dropped_total", "Audit records dropped because the ring buffer was full.", c.AuditDropped},
 		{"ariguard_read_failures_total", "Syscalls whose path or sockaddr argument could not be read.", c.ReadFailed},
+		{"ariguard_toctou_mismatches_total", "Syscalls whose pointer argument differed between sys_enter (user memory) and the LSM hook (kernel copy).", c.Toctou},
 	} {
 		s += fmt.Sprintf("# HELP %s %s\n# TYPE %s counter\n%s %d\n", m.name, m.help, m.name, m.name, m.v)
+	}
+	if len(c.Recheck) > 0 {
+		s += "# HELP ariguard_toctou_recheck Whether a hook's pointer predicates are re-checked on the kernel's copy (level kernel), partly (partial) or only read from user memory at sys_enter (user).\n# TYPE ariguard_toctou_recheck gauge\n"
+		for _, h := range slices.Sorted(maps.Keys(c.Recheck)) {
+			s += fmt.Sprintf("ariguard_toctou_recheck{hook=%q,level=%q} 1\n", h, c.Recheck[h])
+		}
 	}
 	return s
 }

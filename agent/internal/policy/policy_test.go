@@ -169,3 +169,18 @@ func TestApplyEnforce(t *testing.T) {
 		}
 	}
 }
+
+func TestApplyDeny(t *testing.T) {
+	b := testBundle()
+	skipIfStub(t, b)
+	for _, tc := range []struct{ enforce, deny bool }{{false, false}, {true, false}, {false, true}, {true, true}} {
+		r := &recorder{}
+		if err := Apply(r, b, WithEnforce(tc.enforce), WithDeny(tc.deny)); err != nil {
+			t.Fatalf("Apply: %v", err)
+		}
+		last := r.policies[len(r.policies)-1]
+		if (last.Deny == 1) != tc.deny || (last.Enforce == 1) != tc.enforce {
+			t.Errorf("enforce=%v deny=%v: published %+v", tc.enforce, tc.deny, last)
+		}
+	}
+}

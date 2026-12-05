@@ -63,6 +63,11 @@ Program and map names are the contract between `bpf/` and `agent/`.
 | map | `AG_DIMS` | `ARRAY`, 1 | `0` → `Dims` |
 | map | `AG_AUDIT` | `RINGBUF`, 256 KiB | `AuditRecord` stream |
 | map | `AG_SCRATCH` | `PERCPU_ARRAY`, 1 | `0` → `[u8; PATTERN_LEN]` |
+| program | `sw_<hook>_recheck` for openat, execve, execveat, connect | tracepoint `syscalls/sys_enter_<hook>`, attached before `sw_<hook>` | — |
+| program | `lsm_file_open`, `lsm_bprm_check`, `lsm_socket_connect`, `lsm_unix_connect` | BPF LSM, re-check on the kernel's copy ([S.2](s2-toctou-recheck.md)) | — |
+| map | `AG_RECHECK` | `LRU_HASH`, `MAX_TRACKED_WORKLOADS` | `pid_tgid` → `{hook, done, ts, args[6]}` |
+| map | `AG_KBUF` | `PERCPU_ARRAY`, 2 | `0` → kernel path, `1` → exec name (4 KiB each) |
+| map | `AG_RCARGS` | `PERCPU_ARRAY`, 1 | `0` → the record's `args[6]` |
 
 Transition index = `state * num_events + event`. An empty `AG_DIMS` means no policy:
 programs return immediately.

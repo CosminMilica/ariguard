@@ -14,6 +14,9 @@ const (
 	ActionThrottle uint32 = 1
 	ActionDeny     uint32 = 2
 	ActionKill     uint32 = 3
+	// ActionToctouMismatch is audit-only: the sys_enter (user memory) and LSM (kernel copy)
+	// views of a pointer argument disagreed (S.2). Never a transition action.
+	ActionToctouMismatch uint32 = 4
 )
 
 // Hook points: one syscalls/sys_enter_<name> tracepoint program each.
@@ -122,7 +125,8 @@ const (
 	MetricAuditDropped uint32 = 2
 	MetricDenies       uint32 = 3
 	MetricReadFailed   uint32 = 4
-	NumMetrics         uint32 = 5
+	MetricToctou       uint32 = 5
+	NumMetrics         uint32 = 6
 )
 
 // FsmKey keys AG_STATE; ID is the cgroup id or the tgid per the rule's scope. 16 bytes.
@@ -179,10 +183,13 @@ type Rule struct {
 }
 
 // Policy is AG_POLICY[0]; NumRules = 0 disables evaluation. Enforce = 1 applies
-// mitigations, 0 is detect-only (dry run). 8 bytes.
+// mitigations, 0 is detect-only (dry run). Deny = 1 lets the LSM programs refuse a syscall
+// with -EPERM. 16 bytes.
 type Policy struct {
 	NumRules uint32
 	Enforce  uint32
+	Deny     uint32
+	_        uint32
 }
 
 // AuditRecord is emitted to AG_AUDIT on a state change or a non-observe action. 64 bytes.

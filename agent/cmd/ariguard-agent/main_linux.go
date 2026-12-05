@@ -59,7 +59,7 @@ func run(log *slog.Logger) error {
 	}
 	defer closeOut()
 
-	obj, err := loader.Load(cfg.objectPath, cfg.deny, log)
+	obj, err := loader.Load(cfg.objectPath, log)
 	if err != nil {
 		return err
 	}
@@ -123,7 +123,7 @@ func run(log *slog.Logger) error {
 	pods := newPods(cfg, node, con, podmap.Map{M: obj.Maps.Pods}, podmeta.NewClient, rn.Go, log)
 	met := &metricsComponent{addr: cfg.metricsAddr, health: health, track: rn.Go, log: log, reader: metricmap.Reader{
 		M: obj.Maps.Metrics, Pods: obj.Maps.Pods, State: obj.Maps.State,
-		Names: &names, Resolver: pods.resolver, Node: node, Progs: progs,
+		Names: &names, Resolver: pods.resolver, Node: node, Progs: progs, Recheck: obj.Recheck(),
 	}}
 	lrn := &learnComponent{
 		enabled: cfg.learn, k8s: pods.enabled, window: cfg.learnWindow, con: con, pods: pods.resolver,

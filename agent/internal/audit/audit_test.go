@@ -20,7 +20,7 @@ func TestRecordSize(t *testing.T) {
 }
 
 func TestActionNames(t *testing.T) {
-	actions := []string{"observe", "throttle", "deny", "kill"}
+	actions := []string{"observe", "throttle", "deny", "kill", "toctou_mismatch"}
 	for i, w := range actions {
 		if got := ActionName(uint32(i)); got != w {
 			t.Errorf("ActionName(%d) = %q, want %q", i, got, w)
@@ -228,5 +228,15 @@ func TestEnforcedFlag(t *testing.T) {
 	got := line(t, r, nil, podmeta.Info{})
 	if !strings.Contains(got, `"action":"kill","enforced":true,`) {
 		t.Fatalf("line = %s", got)
+	}
+}
+
+func TestMismatchEventHasNoStates(t *testing.T) {
+	r, _ := Decode(sample())
+	r.Action = fsm.ActionToctouMismatch
+	m := meta()
+	e := NewEvent(r, &m, podmeta.Info{})
+	if e.Action != "toctou_mismatch" || e.From != "" || e.To != "" || e.Event != "runtime_socket_open" {
+		t.Errorf("mismatch event = action %q from %q to %q event %q", e.Action, e.From, e.To, e.Event)
 	}
 }

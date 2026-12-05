@@ -37,6 +37,9 @@ func TestUnreadablePath(t *testing.T) {
 				// Some kernels (seen on 7.0) fault the string argument in before the programs run,
 				// so the read succeeds and the rule matches: no evasion to audit.
 				t.Logf("argument was readable on this kernel; the rule matched")
+			case n == 1 && slices.Equal(got, []string{"suspicious"}):
+				// S.2: the LSM re-check read the kernel's copy and caught the rule up.
+				t.Logf("unreadable at sys_enter, matched on the kernel's copy (S.2)")
 			default:
 				t.Errorf("step neither matched nor audited as unreadable: states %v, unreadable %d (events %+v)", got, n, events)
 			}
@@ -44,11 +47,11 @@ func TestUnreadablePath(t *testing.T) {
 	}
 }
 
-// transitions returns the states rule reached, ignoring unreadable records.
+// transitions returns the states rule reached, ignoring unreadable and toctou_mismatch records.
 func transitions(events []audit.Event, rule string) []string {
 	var out []string
 	for _, e := range events {
-		if e.Rule == rule && e.Event != audit.EventUnreadable {
+		if e.Rule == rule && e.Event != audit.EventUnreadable && e.Action != "toctou_mismatch" {
 			out = append(out, e.To)
 		}
 	}

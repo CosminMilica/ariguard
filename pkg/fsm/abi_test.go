@@ -18,7 +18,7 @@ func TestStructSizes(t *testing.T) {
 		{"Binding", unsafe.Sizeof(Binding{}), 72},
 		{"HookBindings", unsafe.Sizeof(HookBindings{}), 1016},
 		{"Rule", unsafe.Sizeof(Rule{}), 32},
-		{"Policy", unsafe.Sizeof(Policy{}), 8},
+		{"Policy", unsafe.Sizeof(Policy{}), 16},
 		{"AuditRecord", unsafe.Sizeof(AuditRecord{}), 64},
 		{"ConnDst", unsafe.Sizeof(ConnDst{}), 8},
 		{"PathVal", unsafe.Sizeof(PathVal{}), 40},
