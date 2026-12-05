@@ -25,6 +25,25 @@ Runs as a DaemonSet, one instance per node. Responsibilities:
 The agent holds **no decision logic**: detection and enforcement happen in the kernel.
 It is a loader, map manager, and telemetry pump.
 
+## Command layout
+
+`cmd/ariguard-agent` loads and attaches the object, then starts its components in order
+(`Start(ctx) error`, optional `Stop()`):
+
+| File | Component |
+|---|---|
+| `config.go` | flags → config, validated before anything loads |
+| `policy.go` | bundle verify + apply, SIGHUP reload, control-plane sync, detect/enforce mode |
+| `console.go` | registration, audit push, mute and observe-only lists |
+| `pods.go` | Kubernetes: pod identity, `AG_PODS` kill-gate, isolation, pod-IP report |
+| `learn.go` | learn-mode (F11) |
+| `metrics.go` | Prometheus endpoint |
+| `telemetry_linux.go` | `ev_*` telemetry object (E0.3, experimental, `--telemetry`) |
+| `audit_linux.go` | audit stream (foreground; the agent stops when it returns) |
+
+Dev builds (`go build -tags dev`) add `--k8s=auto|off`. `off` runs without the Kubernetes
+API: no pod names, kill-gate, isolation or learn-mode.
+
 ## Telemetry & benchmarking
 
 Beyond the event/kill/audit-dropped counters, the agent exposes per-program
