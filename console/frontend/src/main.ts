@@ -1,7 +1,7 @@
 import { createApp } from 'vue'
 import App from './App.vue'
 import './styles.css'
-import { startPolling } from './api'
+import { loadConfig, startPolling } from './api'
 
 createApp(App).mount('#app')
-startPolling()
+loadConfig().then(startPolling)

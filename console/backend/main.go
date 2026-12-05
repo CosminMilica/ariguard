@@ -70,10 +70,6 @@ func main() {
 	mux := http.NewServeMux()
 	(&ingest.Handler{DB: db}).Routes(mux)
 	(&api.API{DB: db}).Routes(mux)
-	if _, err := os.Stat("public/index.html"); err == nil {
-		mux.Handle("/", http.FileServer(http.Dir("public")))
-		log.Printf("serving static frontend from ./public")
-	}
 
 	if *authToken == "" {
 		log.Printf("WARNING: no --auth-token set; the /api/v1 control-plane endpoints are unauthenticated")

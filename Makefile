@@ -241,7 +241,7 @@ console-up: ## Build + run the AriGuard Console (backend+frontend+sqlite) at htt
 console-down: ## Stop the console
 	docker compose -f console/docker-compose.yml down
 
-console-backend: ## Run the console backend locally on :8080 (serves ./public if built)
+console-backend: ## Run the console backend API locally on :8080 (UI: make console-frontend)
 	cd console/backend && go run . --addr :8080
 
 console-frontend: ## Run the console frontend dev server (Vite)

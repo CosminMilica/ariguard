@@ -1,7 +1,21 @@
 import { reactive, watch } from 'vue'
 
-const BASE: string = (import.meta.env.VITE_API_BASE as string) || 'http://localhost:8080'
+// Empty base = same origin (nginx or the Vite dev proxy forwards /api). /config.json can override it at runtime.
+let apiBase: string = (import.meta.env.VITE_API_BASE as string | undefined) ?? ''
 const POLL_MS = 3000
+
+export async function loadConfig(): Promise<void> {
+  try {
+    const r = await fetch('/config.json', { cache: 'no-store' })
+    if (!r.ok) return
+    const c = await r.json()
+    if (typeof c?.apiBase === 'string' && c.apiBase) apiBase = c.apiBase
+  } catch { /* no runtime config: same origin */ }
+}
+
+export function apiURL(path: string, base: string = apiBase, origin: string = globalThis.location?.origin ?? ''): URL {
+  return new URL((base || origin).replace(/\/+$/, '') + path)
+}
 
 export type Range = '15m' | '1h' | '24h'
 export type Page = 'overview' | 'workloads' | 'events' | 'incidents' | 'triage' | 'campaigns' | 'fleet' | 'actors' | 'lateral' | 'timeline' | 'coverage' | 'rules' | 'nodes' | 'performance' | 'autonomy' | 'settings'
@@ -142,7 +156,7 @@ export function setOpToken(t: string) {
 }
 
 async function req<T>(method: string, path: string, params: Record<string, string> = {}, body?: unknown): Promise<T> {
-  const u = new URL(BASE + path)
+  const u = apiURL(path)
   for (const [k, v] of Object.entries(params)) if (v) u.searchParams.set(k, v)
   const headers: Record<string, string> = {}
   if (body) headers['Content-Type'] = 'application/json'
