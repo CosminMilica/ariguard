@@ -1,0 +1,11 @@
+# Flaky scenarios. A listed test still runs, but a failure is reported as a skip.
+# Each entry needs an owner and an issue and expires at most 14 days after it was added;
+# tests/meta/test_scenarios.py fails once it expires.
+#
+# - suite: dev/reverse_shell.robot
+#   test: RS-01 Reverse shell from web RCE is killed in kernel
+#   owner: github-login
+#   issue: 123
+#   added: 2026-12-05
+#   expires: 2026-12-19
+entries: []
