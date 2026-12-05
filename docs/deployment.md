@@ -43,7 +43,7 @@ kubectl -n ariguard port-forward svc/ariguard-console-frontend 8080:80   # open 
 | Layer | Choice |
 |---|---|
 | eBPF data plane | **Rust + [Aya](https://aya-rs.dev/)** (`aya-ebpf`, `no_std`, zero-alloc) |
-| Kernel hooks | tracepoints (`sys_enter_*`); **BPF LSM** (`lsm/*`, `sb_mount`/`move_mount`) for `-EPERM` deny |
+| Kernel hooks | tracepoints (`sys_enter_*`); **BPF LSM** (`lsm/*`): `sb_mount`/`move_mount` for `-EPERM` deny, `file_open`/`bprm_check_security`/`socket_connect`/`unix_stream_connect` for the TOCTOU re-check |
 | Node agent / loader | **Go + [cilium/ebpf](https://github.com/cilium/ebpf)**, DaemonSet |
 | Console | **Go + SQLite** backend, **Vue 3 + Vite** frontend |
 | Cluster control plane | **Go + controller-runtime** (CRDs, distribution) — phase 3 |

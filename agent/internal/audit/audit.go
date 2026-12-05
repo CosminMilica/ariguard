@@ -22,10 +22,11 @@ import (
 const RecordSize = 64
 
 var actionNames = [...]string{
-	fsm.ActionObserve:  "observe",
-	fsm.ActionThrottle: "throttle",
-	fsm.ActionDeny:     "deny",
-	fsm.ActionKill:     "kill",
+	fsm.ActionObserve:        "observe",
+	fsm.ActionThrottle:       "throttle",
+	fsm.ActionDeny:           "deny",
+	fsm.ActionKill:           "kill",
+	fsm.ActionToctouMismatch: "toctou_mismatch",
 }
 
 func lookup(table []string, v uint32) string {
@@ -169,6 +170,9 @@ func NewEvent(r fsm.AuditRecord, meta *fsm.Meta, pod podmeta.Info) Event {
 		if r.Rule == fsm.RuleNone {
 			e.Rule = ""
 		}
+	}
+	if r.Action == fsm.ActionToctouMismatch {
+		e.From, e.To = "", "" // a mismatch is not a transition
 	}
 	return e
 }

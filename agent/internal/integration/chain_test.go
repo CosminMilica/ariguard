@@ -5,6 +5,7 @@
 package integration
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -126,6 +127,23 @@ func runSteps(steps []string) {
 			kernelRead(errno)
 		case "connect-unfaulted": // connect-unfaulted:/sun/path -> HookConnect, sockaddr_un not faulted in
 			connectUnfaulted(arg)
+		case "openat-dirfd": // openat-dirfd:<dir>:<name> -> HookOpenat with a relative name and a dirfd
+			dir, name, _ := strings.Cut(arg, ":")
+			if dfd, err := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY, 0); err == nil {
+				_, _ = unix.Openat(dfd, name, unix.O_RDONLY, 0)
+				_ = unix.Close(dfd)
+			}
+		case "chdir": // chdir:<dir> -> later relative paths resolve there
+			_ = unix.Chdir(arg)
+		case "openat-probe": // openat-probe:<path> -> prints "eperm" if the open is refused, else "open"
+			if fd, err := unix.Open(arg, unix.O_RDONLY, 0); err == nil {
+				_ = unix.Close(fd)
+				fmt.Println("open")
+			} else if errors.Is(err, unix.EPERM) {
+				fmt.Println("eperm")
+			}
+		case "race-open": // race-open:<benign>|<protected>|<n>: see raceOpen
+			raceOpen(arg)
 		case "unshare": // unshare:0x<hex> -> HookUnshare with those clone flags
 			_ = unix.Unshare(int(parseNum(arg)))
 		case "execveat": // -> HookExecveat; best-effort, the call itself may fail
@@ -164,6 +182,57 @@ func runSteps(steps []string) {
 			os.Exit(2)
 		}
 	}
+}
+
+// raceOpen opens one path buffer n times while a second thread keeps flipping it between benign
+// and protected (TOCTOU): sys_enter may read one path while the kernel copies the other. Every
+// open that reaches the protected file (by inode) prints "protected" at once, before a kill could
+// hide it; at the end it prints "eperm=<count>".
+func raceOpen(arg string) {
+	parts := strings.Split(arg, "|")
+	if len(parts) != 3 {
+		os.Exit(2)
+	}
+	benign, protected, n := parts[0], parts[1], parseNum(parts[2])
+	var pst unix.Stat_t
+	if err := unix.Stat(protected, &pst); err != nil {
+		os.Exit(2)
+	}
+	buf := make([]byte, 128)
+	copy(buf, benign)
+	bp, pp := append([]byte(benign), 0), append([]byte(protected), 0)
+	stop := make(chan struct{})
+	go func() {
+		runtime.LockOSThread()
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			copy(buf, pp)
+			copy(buf, bp)
+		}
+	}()
+	runtime.LockOSThread()
+	fdcwd := unix.AT_FDCWD
+	atFDCWD := uintptr(fdcwd) // a variable: a negative constant does not convert to uintptr
+	eperm := 0
+	for i := uint64(0); i < n; i++ {
+		fd, _, errno := unix.Syscall6(unix.SYS_OPENAT, atFDCWD, uintptr(unsafe.Pointer(&buf[0])), unix.O_RDONLY, 0, 0, 0)
+		switch errno {
+		case 0:
+			var st unix.Stat_t
+			if unix.Fstat(int(fd), &st) == nil && st.Ino == pst.Ino && st.Dev == pst.Dev {
+				_, _ = unix.Write(1, []byte("protected\n"))
+			}
+			_ = unix.Close(int(fd))
+		case unix.EPERM:
+			eperm++
+		}
+	}
+	close(stop)
+	_, _ = unix.Write(1, []byte(fmt.Sprintf("eperm=%d\n", eperm)))
 }
 
 // connectUnix issues an AF_UNIX connect so sys_enter_connect sees a sockaddr_un
@@ -359,7 +428,7 @@ func loadObject(t *testing.T) *loader.Object {
 	requireRoot(t)
 	root := repoRoot(t)
 	objPath := envOr("ARIGUARD_OBJECT", filepath.Join(root, "bin", "ariguard.bpf.o"))
-	obj, err := loader.Load(objPath, true, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	obj, err := loader.Load(objPath, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatalf("load: %v", err)
 	}
@@ -395,7 +464,7 @@ func newHarness(t *testing.T, obj *loader.Object, b *fsm.Bundle) *harness {
 
 func (h *harness) apply(t *testing.T, b *fsm.Bundle) {
 	t.Helper()
-	if err := policy.Apply(h.maps, b); err != nil {
+	if err := policy.Apply(h.maps, b, policy.WithDeny(true)); err != nil {
 		t.Fatalf("apply bundle: %v", err)
 	}
 	h.meta = b.Meta
@@ -556,6 +625,13 @@ func (h *harness) setEnforce(t *testing.T, on uint32) {
 // It reports whether the child died from SIGKILL and the raw audit records for the cgroup.
 func (h *harness) runEnforce(t *testing.T, pod bool, steps ...string) (bool, []fsm.AuditRecord) {
 	t.Helper()
+	killed, _, records := h.runOut(t, pod, steps...)
+	return killed, records
+}
+
+// runOut is runEnforce plus the child's stdout.
+func (h *harness) runOut(t *testing.T, pod bool, steps ...string) (bool, string, []fsm.AuditRecord) {
+	t.Helper()
 	cgID, cgFD := newCgroup(t)
 	if pod {
 		if err := h.obj.Maps.Pods.Put(cgID, uint8(1)); err != nil {
@@ -563,8 +639,10 @@ func (h *harness) runEnforce(t *testing.T, pod bool, steps ...string) (bool, []f
 		}
 		t.Cleanup(func() { _ = h.obj.Maps.Pods.Delete(cgID) })
 	}
+	var stdout bytes.Buffer
 	cmd := exec.Command(os.Args[0], "-test.run=^$")
 	cmd.Env = append(os.Environ(), stepsEnv+"="+strings.Join(steps, ","))
+	cmd.Stdout = &stdout
 	cmd.Stderr = os.Stderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{UseCgroupFD: true, CgroupFD: cgFD}
 
@@ -587,7 +665,7 @@ func (h *harness) runEnforce(t *testing.T, pod bool, steps ...string) (bool, []f
 	for {
 		rec, err := h.rd.Read()
 		if errors.Is(err, os.ErrDeadlineExceeded) {
-			return killed, records
+			return killed, stdout.String(), records
 		}
 		if err != nil {
 			t.Fatalf("read ring buffer: %v", err)

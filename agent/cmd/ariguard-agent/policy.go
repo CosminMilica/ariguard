@@ -29,6 +29,7 @@ type policyComponent struct {
 	maps       policy.Maps
 	names      *audit.Names
 	bundlePath string
+	deny       bool              // --deny: the LSM programs may refuse a syscall with -EPERM
 	pub        ed25519.PublicKey // C2: when set, every bundle must carry a valid signature
 	sync       bool              // poll the console for newer bundles
 	snk        *sink.Sink        // console; nil disables policy sync and the mode switch
@@ -45,7 +46,7 @@ type policyComponent struct {
 // newPolicy loads the policy public key, verifies and applies the --bundle file, and returns the
 // component and the applied bundle. It writes the kernel maps, so it runs before the programs attach.
 func newPolicy(cfg config, maps policy.Maps, names *audit.Names, log *slog.Logger) (*policyComponent, fsm.Bundle, error) {
-	p := &policyComponent{maps: maps, names: names, bundlePath: cfg.bundlePath, sync: cfg.policySync, log: log}
+	p := &policyComponent{maps: maps, names: names, bundlePath: cfg.bundlePath, deny: cfg.deny, sync: cfg.policySync, log: log}
 	p.enforce.Store(cfg.enforce)
 	if cfg.policyPubkey != "" {
 		keyBytes, err := os.ReadFile(cfg.policyPubkey)
@@ -63,7 +64,7 @@ func newPolicy(cfg config, maps policy.Maps, names *audit.Names, log *slog.Logge
 	if err != nil {
 		return nil, fsm.Bundle{}, fmt.Errorf("read bundle: %w", err)
 	}
-	b, err := applyBundleData(maps, names, data, p.enforce.Load())
+	b, err := applyBundleData(maps, names, data, p.enforce.Load(), p.deny)
 	if err != nil {
 		return nil, fsm.Bundle{}, err
 	}
@@ -138,7 +139,7 @@ func (p *policyComponent) reload() {
 func (p *policyComponent) push(data []byte) error {
 	p.mu.Lock()
 	enf := p.enforce.Load()
-	b, applied, err := applySwap(p.maps, p.names, data, enf, p.last, enf, p.log)
+	b, applied, err := applySwap(p.maps, p.names, data, enf, p.deny, p.last, enf, p.log)
 	if applied {
 		p.last = data
 	}
@@ -164,7 +165,7 @@ func (p *policyComponent) followMode() {
 func (p *policyComponent) setMode(enf bool) {
 	p.mu.Lock()
 	old := p.enforce.Load()
-	b, applied, err := applySwap(p.maps, p.names, p.last, enf, p.last, old, p.log)
+	b, applied, err := applySwap(p.maps, p.names, p.last, enf, p.deny, p.last, old, p.log)
 	if applied {
 		p.enforce.Store(enf)
 	}
@@ -212,12 +213,12 @@ func readSignedBundle(path string, pub ed25519.PublicKey, log *slog.Logger) ([]b
 
 // applyBundleData hot-swaps a bundle given as bytes (from a file or the control plane) into the
 // kernel maps without reloading programs.
-func applyBundleData(m policy.Maps, names *audit.Names, data []byte, enforce bool) (fsm.Bundle, error) {
+func applyBundleData(m policy.Maps, names *audit.Names, data []byte, enforce, deny bool) (fsm.Bundle, error) {
 	b, err := fsm.UnmarshalBundle(data)
 	if err != nil {
 		return fsm.Bundle{}, fmt.Errorf("decode bundle: %w", err)
 	}
-	if err := policy.Apply(m, b, policy.WithEnforce(enforce)); err != nil {
+	if err := policy.Apply(m, b, policy.WithEnforce(enforce), policy.WithDeny(deny)); err != nil {
 		return fsm.Bundle{}, fmt.Errorf("apply bundle: %w", err)
 	}
 	names.Store(b.Meta)
@@ -228,13 +229,13 @@ func applyBundleData(m policy.Maps, names *audit.Names, data []byte, enforce boo
 // rollbackEnforce — so a failed hot-swap never leaves AG_POLICY zeroed and detection/enforcement
 // disabled (fail-open). It returns the applied bundle, whether the new data took effect, and the
 // apply error. If the rollback itself fails the policy may be degraded, which is logged loudly.
-func applySwap(m policy.Maps, names *audit.Names, data []byte, enforce bool, lastGood []byte, rollbackEnforce bool, log *slog.Logger) (fsm.Bundle, bool, error) {
-	b, err := applyBundleData(m, names, data, enforce)
+func applySwap(m policy.Maps, names *audit.Names, data []byte, enforce, deny bool, lastGood []byte, rollbackEnforce bool, log *slog.Logger) (fsm.Bundle, bool, error) {
+	b, err := applyBundleData(m, names, data, enforce, deny)
 	if err == nil {
 		return b, true, nil
 	}
 	if lastGood != nil {
-		if rb, rerr := applyBundleData(m, names, lastGood, rollbackEnforce); rerr != nil {
+		if rb, rerr := applyBundleData(m, names, lastGood, rollbackEnforce, deny); rerr != nil {
 			log.Error("policy swap failed AND rollback failed; policy may be degraded", "err", err, "rollback_err", rerr)
 		} else {
 			log.Error("policy swap failed; rolled back to last-good policy", "err", err)

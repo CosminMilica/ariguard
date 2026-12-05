@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -20,6 +21,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/CosminMilica/ariguard/agent/internal/hooks"
+	"github.com/CosminMilica/ariguard/agent/internal/telemetry"
 	"github.com/CosminMilica/ariguard/pkg/fsm"
 )
 
@@ -49,14 +51,20 @@ type Object struct {
 	links       []link.Link
 	fds         []int
 	lsmPrograms []string
+	recheck     map[string]string // hook name -> Coverage* level, set by Attach
 	log         *slog.Logger
 }
 
-// Load loads the object at path into the kernel without attaching it. deny requests
-// the BPF LSM -EPERM programs; they are kept only when deny is set and the kernel has
-// BPF LSM active with the hook's BTF present, otherwise they are dropped and the
-// enforcement falls back to the kill transition (phase 2b).
-func Load(path string, deny bool, log *slog.Logger) (*Object, error) {
+// Load loads the object at path into the kernel without attaching it. The BPF LSM programs (the
+// -EPERM deny programs and the S.2 re-check) are kept when BPF LSM is active and the hook's BTF
+// is present; whether they may refuse a syscall is Policy.Deny (--deny), not whether they load.
+// A re-check program whose kernel struct offsets do not resolve is dropped: its hook stays on
+// the sys_enter decision (CoverageUser).
+func Load(path string, log *slog.Logger, opts ...Option) (*Object, error) {
+	var o loadOptions
+	for _, opt := range opts {
+		opt(&o)
+	}
 	if err := rlimit.RemoveMemlock(); err != nil {
 		return nil, fmt.Errorf("remove memlock rlimit: %w", err)
 	}
@@ -66,20 +74,17 @@ func Load(path string, deny bool, log *slog.Logger) (*Object, error) {
 	}
 	lsmNames := prepareSpec(spec)
 	if len(lsmNames) > 0 {
-		switch {
-		case !deny:
-			log.Info("deny not requested, -EPERM LSM programs not loaded (kill-only enforcement)")
+		if o.withoutLSM || !bpfLSMActive() {
+			log.Warn("BPF LSM not active: -EPERM deny and the TOCTOU re-check disabled; falling back to kill")
 			for _, name := range lsmNames {
 				delete(spec.Programs, name)
 			}
-		case !bpfLSMActive():
-			log.Warn("BPF LSM not active, -EPERM deny disabled; falling back to kill")
-			for _, name := range lsmNames {
-				delete(spec.Programs, name)
+		} else {
+			for name, hook := range dropMissingLSM(spec, lsmNames) {
+				log.Warn("LSM hook unavailable on this kernel, program not loaded", "program", name, "hook", hook)
 			}
-		default:
-			for _, hook := range dropMissingLSM(spec, lsmNames) {
-				log.Warn("LSM hook unavailable on this kernel, deny for it disabled", "hook", hook)
+			for name, err := range setRecheckOffsets(spec) {
+				log.Warn("kernel struct offsets unresolved, TOCTOU re-check not loaded", "program", name, "err", err)
 			}
 		}
 	}
@@ -92,31 +97,31 @@ func Load(path string, deny bool, log *slog.Logger) (*Object, error) {
 		return nil, fmt.Errorf("load object %s: %w", path, err)
 	}
 
-	o := &Object{coll: coll, log: log}
+	obj := &Object{coll: coll, log: log}
 	for _, name := range lsmNames {
 		if _, ok := coll.Programs[name]; ok {
-			o.lsmPrograms = append(o.lsmPrograms, name)
+			obj.lsmPrograms = append(obj.lsmPrograms, name)
 		}
 	}
 	refs := []struct {
 		name string
 		dst  **ebpf.Map
 	}{
-		{MapState, &o.Maps.State},
-		{MapTransitions, &o.Maps.Transitions},
-		{MapBindings, &o.Maps.Bindings},
-		{MapRules, &o.Maps.Rules},
-		{MapPolicy, &o.Maps.Policy},
-		{MapAudit, &o.Maps.Audit},
-		{MapScratch, &o.Maps.Scratch},
-		{MapPods, &o.Maps.Pods},
-		{MapMetrics, &o.Maps.Metrics},
-		{MapPpid, &o.Maps.Ppid},
-		{MapConnDst, &o.Maps.ConnDst},
-		{MapPath, &o.Maps.Path},
-		{MapArgv, &o.Maps.Argv},
-		{MapLearn, &o.Maps.Learn},
-		{MapLearnPods, &o.Maps.LearnPods},
+		{MapState, &obj.Maps.State},
+		{MapTransitions, &obj.Maps.Transitions},
+		{MapBindings, &obj.Maps.Bindings},
+		{MapRules, &obj.Maps.Rules},
+		{MapPolicy, &obj.Maps.Policy},
+		{MapAudit, &obj.Maps.Audit},
+		{MapScratch, &obj.Maps.Scratch},
+		{MapPods, &obj.Maps.Pods},
+		{MapMetrics, &obj.Maps.Metrics},
+		{MapPpid, &obj.Maps.Ppid},
+		{MapConnDst, &obj.Maps.ConnDst},
+		{MapPath, &obj.Maps.Path},
+		{MapArgv, &obj.Maps.Argv},
+		{MapLearn, &obj.Maps.Learn},
+		{MapLearnPods, &obj.Maps.LearnPods},
 	}
 	for _, r := range refs {
 		m, ok := coll.Maps[r.name]
@@ -126,7 +131,7 @@ func Load(path string, deny bool, log *slog.Logger) (*Object, error) {
 		}
 		*r.dst = m
 	}
-	return o, nil
+	return obj, nil
 }
 
 // prepareSpec retypes the sw_ programs as tracepoints and returns the lsm_ program names.
@@ -159,9 +164,57 @@ func dropMissingLSM(spec *ebpf.CollectionSpec, lsmNames []string) map[string]str
 	return dropped
 }
 
+// Option tunes Load.
+type Option func(*loadOptions)
+
+type loadOptions struct {
+	withoutLSM bool
+}
+
+// WithoutLSM loads no BPF LSM program, as on a kernel without BPF LSM: no -EPERM deny and no
+// TOCTOU re-check (every hook at CoverageUser). The integration tests use it for that path.
+func WithoutLSM() Option {
+	return func(o *loadOptions) { o.withoutLSM = true }
+}
+
+// setRecheckOffsets writes the AG_OFF_* offsets resolved from the running kernel's BTF into the
+// spec's .rodata and drops every re-check program missing one; it returns the dropped programs
+// with the reason.
+func setRecheckOffsets(spec *ebpf.CollectionSpec) map[string]error {
+	offs := map[string]uint32{}
+	var rerr error
+	kspec, err := btf.LoadKernelSpec()
+	if err != nil {
+		rerr = err
+	} else {
+		offs, rerr = telemetry.Resolve(telemetry.KernelStructs(kspec), RecheckFields)
+	}
+	for name, off := range offs {
+		if v, ok := spec.Variables[name]; ok {
+			if err := v.Set(off); err != nil {
+				delete(offs, name)
+			}
+		}
+	}
+	dropped := map[string]error{}
+	for prog, needs := range recheckNeeds {
+		if _, ok := spec.Programs[prog]; !ok {
+			continue
+		}
+		for _, v := range needs {
+			if _, ok := offs[v]; !ok {
+				dropped[prog] = errors.Join(fmt.Errorf("%s unresolved", v), rerr)
+				delete(spec.Programs, prog)
+				break
+			}
+		}
+	}
+	return dropped
+}
+
 // VerifierStats loads each program of the object at path on its own, with the same spec
-// fix-ups as Load and every lsm_ program the kernel has BTF for, and returns what the
-// verifier reports. A program that fails to load is returned with Error set.
+// fix-ups and kernel struct offsets as Load and every lsm_ program the kernel has BTF for, and
+// returns what the verifier reports. A program that fails to load is returned with Error set.
 func VerifierStats(path string) ([]ProgramStats, error) {
 	if err := rlimit.RemoveMemlock(); err != nil {
 		return nil, fmt.Errorf("remove memlock rlimit: %w", err)
@@ -173,6 +226,9 @@ func VerifierStats(path string) ([]ProgramStats, error) {
 	var stats []ProgramStats
 	for name, hook := range dropMissingLSM(spec, prepareSpec(spec)) {
 		stats = append(stats, ProgramStats{Program: name, Skipped: "no bpf_lsm_" + hook + " BTF"})
+	}
+	for name := range setRecheckOffsets(spec) {
+		stats = append(stats, ProgramStats{Program: name, Skipped: "kernel struct offsets unresolved"})
 	}
 	for name := range spec.Programs {
 		stats = append(stats, programStats(spec, name))
@@ -205,12 +261,29 @@ func programStats(spec *ebpf.CollectionSpec, name string) ProgramStats {
 // Attach attaches every sw_<hook> program to syscalls/sys_enter_<hook>.
 // Missing programs and tracepoints the kernel lacks (E14) are skipped with a warning.
 func (o *Object) Attach() error {
+	consumers := map[string]bool{}
+	for _, name := range o.lsmPrograms {
+		consumers[name] = true
+	}
+	recordAttached := map[uint32]bool{}
 	for h := uint32(0); h < fsm.NumHooks; h++ {
 		name := hooks.Program(h)
 		prog, ok := o.coll.Programs[name]
 		if !ok {
 			o.log.Warn("program missing, hook not attached", "program", name)
 			continue
+		}
+		// S.2: the re-check record must be written before sw_<hook> runs, so its program goes
+		// first in the tracepoint's program list (the kernel runs them in attach order).
+		if rp, ok := o.coll.Programs[RecheckPrograms[h]]; ok && anyOf(consumers, RecheckConsumers[h]) {
+			l, err := link.Tracepoint("syscalls", hooks.Tracepoint(h), rp, nil)
+			switch {
+			case err == nil:
+				o.links = append(o.links, l)
+				recordAttached[h] = true
+			case !errors.Is(err, os.ErrNotExist):
+				o.log.Warn("re-check record not attached, TOCTOU re-check off for hook", "program", RecheckPrograms[h], "err", err)
+			}
 		}
 		l, err := link.Tracepoint("syscalls", hooks.Tracepoint(h), prog, nil)
 		if errors.Is(err, os.ErrNotExist) {
@@ -250,6 +323,7 @@ func (o *Object) Attach() error {
 		}
 		o.log.Info("attached", "program", name, "tracepoint", "syscalls/"+tp)
 	}
+	lsmAttached := map[string]bool{}
 	for _, name := range o.lsmPrograms {
 		prog := o.coll.Programs[name]
 		if prog == nil {
@@ -258,13 +332,32 @@ func (o *Object) Attach() error {
 		hook := strings.TrimPrefix(name, LSMProgramPrefix)
 		l, err := link.AttachLSM(link.LSMOptions{Program: prog})
 		if err != nil {
-			o.log.Warn("attach lsm failed, deny for it disabled", "program", name, "hook", hook, "err", err)
+			o.log.Warn("attach lsm failed", "program", name, "hook", hook, "err", err)
 			continue
 		}
 		o.links = append(o.links, l)
+		lsmAttached[name] = true
 		o.log.Info("attached lsm", "program", name, "hook", hook)
 	}
+	o.recheck = RecheckCoverage(recordAttached, lsmAttached)
+	args := make([]any, 0, 2*len(o.recheck))
+	for _, h := range slices.Sorted(maps.Keys(o.recheck)) {
+		args = append(args, h, o.recheck[h])
+	}
+	o.log.Info("TOCTOU re-check coverage", args...)
 	return nil
+}
+
+// Recheck reports the S.2 re-check coverage level per hook name (Coverage*), set by Attach.
+func (o *Object) Recheck() map[string]string { return o.recheck }
+
+func anyOf(set map[string]bool, names []string) bool {
+	for _, n := range names {
+		if set[n] {
+			return true
+		}
+	}
+	return false
 }
 
 // AttachLearn attaches the dedicated learn-mode emitters (one extra program per sys_enter_<hook>

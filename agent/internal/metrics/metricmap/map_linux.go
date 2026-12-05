@@ -27,6 +27,7 @@ type Reader struct {
 	Resolver audit.Pods
 	Node     string
 	Progs    map[string]*ebpf.Program
+	Recheck  map[string]string // S.2 coverage per hook, from loader.Object.Recheck
 }
 
 func (r Reader) Read() (metrics.Counters, error) {
@@ -46,6 +47,8 @@ func (r Reader) Read() (metrics.Counters, error) {
 		Denies:       out[fsm.MetricDenies],
 		AuditDropped: out[fsm.MetricAuditDropped],
 		ReadFailed:   out[fsm.MetricReadFailed],
+		Toctou:       out[fsm.MetricToctou],
+		Recheck:      r.Recheck,
 	}, nil
 }
 
