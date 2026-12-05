@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["ariguard-ebpf", "ariguard-common"]
+members = ["ariguard-ebpf", "ariguard-ev", "ariguard-common"]
 
 [profile.release]
 # eBPF requires optimizations; the verifier rejects unoptimized output.

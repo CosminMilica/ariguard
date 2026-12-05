@@ -40,6 +40,7 @@ import (
 	"github.com/CosminMilica/ariguard/agent/internal/policysync"
 	"github.com/CosminMilica/ariguard/agent/internal/responder"
 	"github.com/CosminMilica/ariguard/agent/internal/sink"
+	"github.com/CosminMilica/ariguard/agent/internal/telemetry/sensor"
 	"github.com/CosminMilica/ariguard/pkg/fsm"
 )
 
@@ -171,7 +172,7 @@ func run(log *slog.Logger) error {
 	policyPubkey := flag.String("policy-pubkey", "", "path to an ed25519 public key file; when set, every policy bundle (the --bundle file and control-plane pushes) must carry a valid signature before it is applied (C2). Empty: no verification")
 	learnMode := flag.Bool("learn", false, "learn-mode: emit full-syscall traces from this node's pods to the console for novel-chain mining (F11; needs --sink-url). Adds a second program per hook and extra load; off by default")
 	learnWindow := flag.Duration("learn-window", 10*time.Second, "learn-mode: idle gap after which a per-process syscall trace is closed and posted")
-	protectedNamespaces := flag.String("protected-namespaces", "ariguard-system", "comma-separated namespaces autonomous isolation never touches (AriGuard's own), in addition to kube-system, kube-public and kube-node-lease")
+	telemetryObject := flag.String("telemetry", "", "path to the ev_* telemetry object (bin/ariguard-ev.bpf.o); exec events go to stdout as JSON lines. Experimental (E0.3); a load failure only disables telemetry")
 	flag.Parse()
 	if *objectPath == "" || *bundlePath == "" {
 		flag.Usage()
@@ -257,6 +258,10 @@ func run(log *slog.Logger) error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	if *telemetryObject != "" {
+		startTelemetry(ctx, *telemetryObject, log)
+	}
 
 	var snk *sink.Sink
 	if *sinkURL != "" {
@@ -580,6 +585,23 @@ func kernelRelease() string {
 		return ""
 	}
 	return unix.ByteSliceToString(u.Release[:])
+}
+
+// startTelemetry loads the telemetry object next to the FSM and streams its events to stdout.
+// It never fails the agent: a kernel without the needed BTF members only loses telemetry.
+func startTelemetry(ctx context.Context, path string, log *slog.Logger) {
+	s, err := sensor.Load(path)
+	if err != nil {
+		log.Warn("telemetry disabled", "object", path, "err", err)
+		return
+	}
+	log.Info("telemetry streaming", "object", path, "out", "stdout")
+	go func() {
+		defer func() { _ = s.Close() }()
+		if err := s.Stream(ctx, os.Stdout, log); err != nil {
+			log.Warn("telemetry stopped", "err", err)
+		}
+	}()
 }
 
 func openOutput(path string) (io.Writer, func(), error) {

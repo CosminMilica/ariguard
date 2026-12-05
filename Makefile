@@ -26,11 +26,13 @@ dev-down: ## Tear down the local dev environment
 build: build-bpf build-go build-compiler ## Build everything
 
 BPF_OBJECT := bin/ariguard.bpf.o
+EV_OBJECT  := bin/ariguard-ev.bpf.o
 
-build-bpf: ## Build the Rust eBPF data plane into bin/ariguard.bpf.o (Linux VM)
+build-bpf: ## Build the Rust eBPF data plane into bin/ariguard.bpf.o and bin/ariguard-ev.bpf.o (Linux VM)
 	cd bpf && cargo build --release
 	@mkdir -p bin
 	cp bpf/target/bpfel-unknown-none/release/ariguard $(BPF_OBJECT)
+	cp bpf/target/bpfel-unknown-none/release/ariguard-ev $(EV_OBJECT)
 
 build-agent: ## Build the node agent for Linux into bin/ariguard-agent
 	@mkdir -p bin
@@ -110,7 +112,7 @@ test: ## Run all tests
 	cd compiler && python -m pytest
 
 # CI gates (docs/ci-plan.md). CI runs exactly these targets.
-OBJECT_ENV := ARIGUARD_REQUIRE_OBJECT=1 ARIGUARD_OBJECT=$(CURDIR)/$(BPF_OBJECT)
+OBJECT_ENV := ARIGUARD_REQUIRE_OBJECT=1 ARIGUARD_OBJECT=$(CURDIR)/$(BPF_OBJECT) ARIGUARD_EV_OBJECT=$(CURDIR)/$(EV_OBJECT)
 KERNEL ?= stable
 BUF_AGAINST ?= .git\#ref=refs/remotes/origin/main,subdir=proto
 
@@ -131,7 +133,7 @@ COVER_MIN := 80.0
 COVER_EXCLUDE := agent/cmd/ariguard-agent agent/cmd/ariguard-bench agent/internal/loader \
 	agent/internal/audit/ringbuf agent/internal/policy/kmap \
 	agent/internal/metrics/metricmap agent/internal/podsync/podmap \
-	agent/internal/learn/learnring control-plane/cmd/ariguard-ctl
+	agent/internal/learn/learnring agent/internal/telemetry/sensor control-plane/cmd/ariguard-ctl
 COVER_DIR := bin/cover
 
 cover: ## Per-package coverage gate: Go + Python >= $(COVER_MIN)%
@@ -159,7 +161,7 @@ ci-contract: golden ## G2: generated artifacts fresh, contracts unbroken
 	buf breaking proto --against '$(BUF_AGAINST)'
 
 ci-bpf: build-bpf ## G3: BPF object builds, ABI matches its BTF, instruction budget
-	$(OBJECT_ENV) go test -count=1 ./pkg/fsm ./agent/internal/loader
+	$(OBJECT_ENV) go test -count=1 ./pkg/fsm ./agent/internal/loader ./agent/internal/telemetry
 
 VERIFIER_DIR      := $(CURDIR)/bin/verifier
 VERIFIER_BASELINE := testdata/verifier/baseline.json
