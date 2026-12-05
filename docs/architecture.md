@@ -342,11 +342,16 @@ the 5.15 verifier's complexity limit; threading the value through `advance` and 
 
 Turns the B3 connect destination into observed network movement, not inference (contrast C3 above).
 
-- **Agent-side resolution.** `podmeta` keeps an **IP→pod index** built from each pod's
-  `status.podIP(s)` during its existing cluster-wide pod list (host-network pods are skipped — their
-  IP is the node's, not the pod's). For every `connect` audit event, the stream resolves the observed
-  `dst_ip` to the target pod and tags the event with `dst_pod`/`dst_ns`. Same enrichment pattern as
-  `ppid`/image/dst — the hot kernel path is untouched.
+- **Agent-side resolution (same node).** `podmeta` watches only its own node's pods (an informer with
+  `spec.nodeName=$NODE_NAME`: one LIST + WATCH, no polling) and keeps an **IP→pod index** from their
+  `status.podIP(s)` (host-network and finished pods are skipped — their IP is not the pod's). A
+  `connect` to a pod on the same node is tagged `dst_pod`/`dst_ns` in the stream; the hot kernel path
+  is untouched.
+- **Console-side resolution (other nodes).** Every agent posts its local pods' IPs (`POST
+  /api/v1/pods`, on change and every 30 s) into `pod_ips`. An audit event whose `dst_ip` the agent
+  could not resolve is matched against it on ingest; an inventory that arrives later back-fills the
+  last 10 minutes. A match only counts when the event is not older than the pod's start, so a reused
+  IP is not attributed to a later pod. No agent watches pods on other nodes.
 - **Console.** `audit_events` gains `dst_pod`/`dst_ns` columns (in-place migration). **`GET /api/edges`**
   aggregates distinct observed **src pod → dst pod** edges in the window: connection count, ports,
   rules, first/last seen, and a `cross_ns` flag (src and dst in different namespaces = real lateral

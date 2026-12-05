@@ -74,6 +74,8 @@ func mkdir(t *testing.T, root, rel string) uint64 {
 	return ino
 }
 
+const testNode = "node-1"
+
 type clock struct{ t time.Time }
 
 func (c *clock) now() time.Time { return c.t }
@@ -81,7 +83,7 @@ func (c *clock) now() time.Time { return c.t }
 func newResolver(t *testing.T, root string, objs ...runtime.Object) (*Resolver, *fake.Clientset, *clock) {
 	t.Helper()
 	client := fake.NewClientset(objs...)
-	r := New(root, client, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	r := New(root, client, testNode, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	c := &clock{t: time.Unix(1000, 0)}
 	r.now = c.now
 	return r, client, c
@@ -190,9 +192,9 @@ func TestLookupPodRefresh(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := r.Lookup(ctx, ino); got != (Info{}) {
-		t.Errorf("Lookup within the refresh interval = %+v, want empty", got)
+		t.Errorf("Lookup within the fallback interval = %+v, want empty", got)
 	}
-	clk.t = clk.t.Add(refreshInterval)
+	clk.t = clk.t.Add(fallbackInterval)
 	if got := r.Lookup(ctx, ino); got != (Info{Namespace: "ns", Pod: "late", Container: "c"}) {
 		t.Errorf("Lookup after refresh = %+v", got)
 	}
@@ -207,6 +209,7 @@ func TestLookupIP(t *testing.T) {
 	host.Spec.HostNetwork = true
 	host.Status.PodIP = "192.168.1.1"
 	r, _, _ := newResolver(t, root, target, host)
+	startSynced(t, r)
 	ctx := context.Background()
 
 	got := r.LookupIP(ctx, "10.0.0.5")
@@ -225,7 +228,7 @@ func TestLookupIP(t *testing.T) {
 }
 
 func TestLookupIPWithoutClient(t *testing.T) {
-	r := New(t.TempDir(), nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	r := New(t.TempDir(), nil, testNode, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if got := r.LookupIP(context.Background(), "10.0.0.5"); got.Pod != "" {
 		t.Errorf("LookupIP without client = %+v, want empty", got)
 	}
@@ -234,7 +237,7 @@ func TestLookupIPWithoutClient(t *testing.T) {
 func TestLookupWithoutClient(t *testing.T) {
 	root := t.TempDir()
 	ino := mkdir(t, root, "docker-"+idA+".scope")
-	r := New(root, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	r := New(root, nil, testNode, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if got := r.Lookup(context.Background(), ino); got != (Info{}) {
 		t.Errorf("Lookup = %+v, want empty", got)
 	}
@@ -342,5 +345,177 @@ func TestIsPodReWalksOnMiss(t *testing.T) {
 	c.t = c.t.Add(300 * time.Millisecond) // < refreshInterval, >= missWalkInterval
 	if !r.IsPod(ino) {
 		t.Fatal("a pod created just after a walk must be picked up by the miss re-walk (H4)")
+	}
+}
+
+func startSynced(t *testing.T, r *Resolver) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	r.Start(ctx)
+	deadline := time.Now().Add(5 * time.Second)
+	for !r.Synced() {
+		if time.Now().After(deadline) {
+			t.Fatal("informer did not sync")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func countActions(client *fake.Clientset, verb string) int {
+	n := 0
+	for _, a := range client.Actions() {
+		if a.GetVerb() == verb && a.GetResource().Resource == "pods" {
+			n++
+		}
+	}
+	return n
+}
+
+func eventually(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !ok() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestInformerIsNodeScopedAndServesLookups(t *testing.T) {
+	root := t.TempDir()
+	inoA := mkdir(t, root, "kubepods.slice/kubepods-pod1.slice/cri-containerd-"+idA+".scope")
+	inoB := mkdir(t, root, "kubepods.slice/kubepods-pod2.slice/cri-containerd-"+idB+".scope")
+	r, client, clk := newResolver(t, root, pod("ns", "a", corev1.ContainerStatus{Name: "c", ContainerID: "containerd://" + idA}))
+	startSynced(t, r)
+
+	for _, a := range client.Actions() {
+		switch act := a.(type) {
+		case k8stesting.ListAction:
+			if f := act.GetListRestrictions().Fields.String(); f != "spec.nodeName="+testNode {
+				t.Errorf("informer LIST field selector = %q", f)
+			}
+		case k8stesting.WatchAction:
+			if f := act.GetWatchRestrictions().Fields.String(); f != "spec.nodeName="+testNode {
+				t.Errorf("informer WATCH field selector = %q", f)
+			}
+		}
+	}
+	if countActions(client, "list") != 1 || countActions(client, "watch") != 1 {
+		t.Fatalf("start: %d lists, %d watches; want 1 and 1", countActions(client, "list"), countActions(client, "watch"))
+	}
+
+	ctx := context.Background()
+	for i := 0; i < 1000; i++ {
+		if got := r.Lookup(ctx, inoA); got.Pod != "a" {
+			t.Fatalf("Lookup = %+v", got)
+		}
+		clk.t = clk.t.Add(30 * time.Millisecond)
+	}
+	if n := countActions(client, "list"); n != 1 {
+		t.Errorf("lists after 1000 cached lookups over 30s = %d, want 1", n)
+	}
+
+	<-r.Changed() // drain the initial sync signal
+	if _, err := client.CoreV1().Pods("ns").Create(ctx, pod("ns", "b",
+		corev1.ContainerStatus{Name: "c", ContainerID: "containerd://" + idB}), metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the informer to see pod b", func() bool { return r.Lookup(ctx, inoB).Pod == "b" })
+	select {
+	case <-r.Changed():
+	case <-time.After(5 * time.Second):
+		t.Error("Changed not signalled for a new pod")
+	}
+	if err := client.CoreV1().Pods("ns").Delete(ctx, "b", metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the informer to drop pod b", func() bool {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		_, ok := r.containers[idB]
+		return !ok
+	})
+}
+
+func TestFallbackListIsNodeScoped(t *testing.T) {
+	root := t.TempDir()
+	ino := mkdir(t, root, "kubepods.slice/kubepods-pod1.slice/cri-containerd-"+idA+".scope")
+	r, client, _ := newResolver(t, root, pod("ns", "a", corev1.ContainerStatus{Name: "c", ContainerID: "containerd://" + idA}))
+	var fields, rv string
+	client.PrependReactor("list", "pods", func(a k8stesting.Action) (bool, runtime.Object, error) {
+		fields = a.(k8stesting.ListAction).GetListRestrictions().Fields.String()
+		rv = a.(k8stesting.ListActionImpl).ListOptions.ResourceVersion
+		return false, nil, nil
+	})
+	if got := r.Lookup(context.Background(), ino); got.Pod != "a" {
+		t.Fatalf("Lookup = %+v", got)
+	}
+	if fields != "spec.nodeName="+testNode || rv != "0" {
+		t.Errorf("fallback LIST fields=%q resourceVersion=%q, want node-scoped from the watch cache", fields, rv)
+	}
+}
+
+func TestUnresolvableContainerStopsListing(t *testing.T) {
+	root := t.TempDir()
+	sandbox := mkdir(t, root, "kubepods.slice/kubepods-pod1.slice/cri-containerd-"+idC+".scope")
+	r, client, clk := newResolver(t, root)
+	ctx := context.Background()
+	for i := 0; i < 120; i++ { // two minutes of a pause container looked up every 1s
+		if got := r.Lookup(ctx, sandbox); got != (Info{}) {
+			t.Fatalf("Lookup = %+v", got)
+		}
+		clk.t = clk.t.Add(time.Second)
+	}
+	if n := countActions(client, "list"); n == 0 || n > int(missGrace/fallbackInterval)+1 {
+		t.Errorf("lists for a never-resolving container over 2m = %d, want 1..%d", n, int(missGrace/fallbackInterval)+1)
+	}
+	before := countActions(client, "list")
+	clk.t = clk.t.Add(negativeTTL)
+	r.Lookup(ctx, sandbox)
+	if countActions(client, "list") != before+1 {
+		t.Error("an unresolved container must be retried once negativeTTL has passed")
+	}
+}
+
+func TestLocalPods(t *testing.T) {
+	start := metav1.NewTime(time.Unix(2000, 0))
+	running := pod("ns", "web", corev1.ContainerStatus{Name: "c", ContainerID: "containerd://" + idA})
+	running.Status.PodIP = "10.0.0.5"
+	running.Status.PodIPs = []corev1.PodIP{{IP: "10.0.0.5"}, {IP: "fd00::5"}}
+	running.Status.StartTime = &start
+	hostNet := pod("kube-system", "kube-proxy")
+	hostNet.Spec.HostNetwork = true
+	hostNet.Status.PodIP = "192.168.1.1"
+	done := pod("ns", "job")
+	done.Status.Phase = corev1.PodSucceeded
+	done.Status.PodIP = "10.0.0.6"
+	pending := pod("ns", "pending")
+
+	r, _, _ := newResolver(t, t.TempDir(), running, hostNet, done, pending)
+	if got := r.LocalPods(); got != nil {
+		t.Errorf("LocalPods before Start = %v, want nil", got)
+	}
+	startSynced(t, r)
+	got := r.LocalPods()
+	if len(got) != 1 {
+		t.Fatalf("LocalPods = %+v, want only the running pod-network pod", got)
+	}
+	want := PodAddr{Namespace: "ns", Pod: "web", IPs: []string{"10.0.0.5", "fd00::5"}, SinceNS: start.UnixNano()}
+	if g := got[0]; g.Namespace != want.Namespace || g.Pod != want.Pod || g.SinceNS != want.SinceNS ||
+		strings.Join(g.IPs, ",") != strings.Join(want.IPs, ",") {
+		t.Errorf("LocalPods[0] = %+v, want %+v", g, want)
+	}
+	if r.LookupIP(context.Background(), "10.0.0.6").Pod != "" {
+		t.Error("a finished pod's IP must not resolve")
+	}
+}
+
+func TestStartWithoutClient(t *testing.T) {
+	r := New(t.TempDir(), nil, testNode, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	r.Start(context.Background())
+	if r.Synced() || r.LocalPods() != nil {
+		t.Error("a resolver without a client must stay inert")
 	}
 }
