@@ -19,6 +19,7 @@ import (
 
 	"github.com/CosminMilica/ariguard/agent/internal/audit"
 	"github.com/CosminMilica/ariguard/agent/internal/hooks"
+	"github.com/CosminMilica/ariguard/agent/internal/podmeta"
 	"github.com/CosminMilica/ariguard/pkg/fsm"
 )
 
@@ -217,6 +218,24 @@ func (s *Sink) Register(ctx context.Context) {
 	}
 	if err := s.post(ctx, "/api/v1/register", s.Registration()); err != nil {
 		s.log.Warn("sink register", "err", err)
+	}
+}
+
+// PodIPs replaces this node's pod-IP inventory on the console, which resolves connect destinations
+// on other nodes against it (F2). Failures are logged. Safe on a nil *Sink.
+func (s *Sink) PodIPs(ctx context.Context, pods []podmeta.PodAddr) {
+	if s == nil {
+		return
+	}
+	if pods == nil {
+		pods = []podmeta.PodAddr{}
+	}
+	body := struct {
+		Node string            `json:"node"`
+		Pods []podmeta.PodAddr `json:"pods"`
+	}{Node: s.info.Node, Pods: pods}
+	if err := s.post(ctx, "/api/v1/pods", body); err != nil {
+		s.log.Warn("sink pod ips", "err", err)
 	}
 }
 

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/CosminMilica/ariguard/agent/internal/audit"
+	"github.com/CosminMilica/ariguard/agent/internal/podmeta"
 	"github.com/CosminMilica/ariguard/pkg/fsm"
 )
 
@@ -84,6 +85,27 @@ func TestQuarantine(t *testing.T) {
 	}
 	var nilS *Sink
 	nilS.Quarantine(context.Background(), "x", "y", "z", "on") // nil sink must be a no-op
+}
+
+func TestPodIPs(t *testing.T) {
+	rec := &recorder{}
+	srv := httptest.NewServer(rec)
+	defer srv.Close()
+	s := New(srv.URL, Registration{Node: "n1"}, quiet)
+	s.PodIPs(context.Background(), []podmeta.PodAddr{{Namespace: "ns", Pod: "web", IPs: []string{"10.0.0.5"}, SinceNS: 42}})
+	s.PodIPs(context.Background(), nil)
+	bodies := rec.bodies["/api/v1/pods"]
+	if len(bodies) != 2 {
+		t.Fatalf("got %d pod-ip posts, want 2", len(bodies))
+	}
+	if string(bodies[0]) != `{"node":"n1","pods":[{"namespace":"ns","pod":"web","ips":["10.0.0.5"],"since_ns":42}]}` {
+		t.Errorf("body = %s", bodies[0])
+	}
+	if string(bodies[1]) != `{"node":"n1","pods":[]}` {
+		t.Errorf("an empty node must send an empty list, not null: %s", bodies[1])
+	}
+	var nilS *Sink
+	nilS.PodIPs(context.Background(), nil)
 }
 
 func TestMutes(t *testing.T) {

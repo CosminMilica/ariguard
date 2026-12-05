@@ -24,6 +24,7 @@ func (h *Handler) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/register", h.Register)
 	mux.HandleFunc("POST /api/v1/audit", h.Audit)
 	mux.HandleFunc("POST /api/v1/quarantine", h.Quarantine)
+	mux.HandleFunc("POST /api/v1/pods", h.PodIPs)
 	mux.HandleFunc("GET /api/v1/mutes", h.Mutes)
 	mux.HandleFunc("GET /api/v1/observe-namespaces", h.ObserveNamespaces)
 	mux.HandleFunc("GET /api/v1/learn-namespaces", h.LearnNamespaces)

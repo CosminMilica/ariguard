@@ -8,7 +8,9 @@ features call, gated by Helm on `agent.isolate` and `agent.isolateFallback`
 
 ## What the code actually calls
 
-- `podmeta` polls `Pods(AllNamespaces).List` to map cgroups to pods — needs read on `pods`.
+- `podmeta` watches its own node's pods (informer with `spec.nodeName`) to map cgroups to pods — needs
+  `list`/`watch` (and `get`) on `pods`. RBAC cannot scope by field selector, so the grant stays
+  cluster-wide even though the agent only asks for its node.
 - `responder` (autonomous isolation) only acts on a confirmed terminal kill/deny:
   - `Pods(ns).Patch` — add/remove the `ariguard.io/quarantine` label (quarantine + release).
   - `NetworkPolicies(ns).Create` — a deny-all NetworkPolicy (`isolate: on` only; `AlreadyExists`

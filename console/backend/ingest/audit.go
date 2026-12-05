@@ -61,6 +61,12 @@ func (h *Handler) Audit(w http.ResponseWriter, r *http.Request) {
 		if e.Enforced {
 			enforced = 1
 		}
+		if e.DstIP != "" && e.DstPod == "" { // destination on another node: resolve from reported pod IPs (F2)
+			var pod, ns string
+			if tx.QueryRow(`SELECT pod, namespace FROM pod_ips WHERE ip = ? AND since_ns <= ?`, e.DstIP, e.TsNS).Scan(&pod, &ns) == nil {
+				e.DstPod, e.DstNs = pod, ns
+			}
+		}
 		if _, err = tx.Exec(`INSERT INTO audit_events(ts_ns,node,pod,namespace,comm,rule,event,from_state,to_state,action,enforced,cgroup_id,pid,ppid,hook,image,image_id,owner,app,dst_ip,dst_port,dst_pod,dst_ns,path,argv)
 			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 			e.TsNS, e.Node, e.Pod, e.Namespace, e.Comm, e.Rule, e.Event, e.From, e.To, e.Action, enforced, e.CgroupID, e.PID, e.Ppid, e.Hook, e.Image, e.ImageID, e.Owner, e.App, e.DstIP, e.DstPort, e.DstPod, e.DstNs, e.Path, e.Argv); err != nil {
