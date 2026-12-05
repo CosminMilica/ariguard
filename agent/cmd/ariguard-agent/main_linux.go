@@ -172,6 +172,7 @@ func run(log *slog.Logger) error {
 	policyPubkey := flag.String("policy-pubkey", "", "path to an ed25519 public key file; when set, every policy bundle (the --bundle file and control-plane pushes) must carry a valid signature before it is applied (C2). Empty: no verification")
 	learnMode := flag.Bool("learn", false, "learn-mode: emit full-syscall traces from this node's pods to the console for novel-chain mining (F11; needs --sink-url). Adds a second program per hook and extra load; off by default")
 	learnWindow := flag.Duration("learn-window", 10*time.Second, "learn-mode: idle gap after which a per-process syscall trace is closed and posted")
+	protectedNamespaces := flag.String("protected-namespaces", "ariguard-system", "comma-separated namespaces autonomous isolation never touches (AriGuard's own), in addition to kube-system, kube-public and kube-node-lease")
 	telemetryObject := flag.String("telemetry", "", "path to the ev_* telemetry object (bin/ariguard-ev.bpf.o); exec events go to stdout as JSON lines. Experimental (E0.3); a load failure only disables telemetry")
 	flag.Parse()
 	if *objectPath == "" || *bundlePath == "" {
