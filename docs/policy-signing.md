@@ -21,7 +21,9 @@ a bad or missing signature on a control-plane push is rejected and the agent kee
 The baked `--bundle` file is verified only if a `<bundle>.sig` sidecar is present (it ships inside the
 trusted immutable image); a present-but-invalid sidecar is fatal.
 
-Empty `publicKey` = no verification (backward-compatible).
+The chart requires the key whenever `agent.policySync` is on and agents talk to a console; it
+renders without one only with `agent.policySync=false` or `dev=true`. An agent started without
+`--policy-pubkey` (outside the chart) does no verification.
 
 ## Signing pusher (sign + push)
 Build the bundle, then sign and push it with the private key instead of an unsigned push:
@@ -39,7 +41,7 @@ switch the pusher to the new `.key`. (A dual-key grace window is a future enhanc
 
 ## Not yet (follow-ups)
 - The rulegen CronJob still pushes unsigned (the Python loop has no ed25519); to sign automatically it
-  needs `ariguard-ctl` in the rulegen image and a build→sign→push step. Until then, sign/push from CI
-  or an operator step with `ariguard-ctl`.
+  needs `ariguard-ctl` in the rulegen image and a build→sign→push step. Until then the chart refuses
+  `rulegen.enabled` together with a public key; sign/push from CI or an operator step with `ariguard-ctl`.
 - **Anti-rollback**: a valid but *old* signed bundle can still be replayed. A monotonic, signed version
   (rejecting a bundle with version ≤ the last applied) is the planned mitigation.

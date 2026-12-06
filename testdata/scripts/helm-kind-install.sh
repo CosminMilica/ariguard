@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # P.6: install the chart on a kind cluster whose default Pod Security level is baseline. The release
 # namespace is labeled restricted, so the console must pass restricted; the agent namespace must
-# carry its own privileged labels. Expects the images ariguard-agent, ariguard-console-backend and
+# carry its own privileged labels. Installs production-style (P.7): a generated token and policy key,
+# policy sync on, detect-only. Expects the images ariguard-agent, ariguard-console-backend and
 # ariguard-console-frontend tagged $TAG in the local docker (make ci-helm-install builds them).
 set -euo pipefail
 
@@ -11,8 +12,11 @@ AGENT_NS=${AGENT_NS:-ariguard-agent}
 TAG=${TAG:-ci}
 root=$(cd "$(dirname "$0")/../.." && pwd)
 work=$(mktemp -d)
+token=$(openssl rand -hex 32)
+pf=
 
 cleanup() {
+  if [[ -n $pf ]]; then kill "$pf" 2>/dev/null || true; fi
   if [[ -z ${KEEP:-} ]]; then
     kind delete cluster --name "$CLUSTER" >/dev/null 2>&1 || true
   fi
@@ -87,9 +91,10 @@ done
 kubectl create namespace "$NS"
 kubectl label namespace "$NS" pod-security.kubernetes.io/enforce=restricted pod-security.kubernetes.io/warn=restricted
 
+(cd "$root" && go run ./control-plane/cmd/ariguard-ctl keygen --out "$work/policy")
 helm install ariguard "$root/deploy/helm/ariguard" -n "$NS" \
   --set image.registry=docker.io/library --set image.tag="$TAG" --set image.pullPolicy=Never \
-  --set agent.enforce=false --set agent.policySync=false \
+  --set auth.token="$token" --set-file agent.policySigning.publicKey="$work/policy.pub" \
   --wait --timeout 6m 2>&1 | tee "$work/helm.out" || fail "helm install"
 if grep -qi 'PodSecurity' "$work/helm.out"; then
   fail "Pod Security warnings during install"
@@ -108,18 +113,33 @@ for path in healthz readyz; do
 done
 [[ $(kubectl -n "$AGENT_NS" get pod "$pod" -o jsonpath='{.spec.priorityClassName}') == ariguard-agent ]] ||
   fail "agent pod has no ariguard-agent priority class"
+[[ $(kubectl -n "$AGENT_NS" get pod "$pod" -o jsonpath='{.spec.containers[0].args}') != *--enforce* ]] ||
+  fail "the default install enforces"
+grep -q 'policy signature verification enabled' <<<"$(kubectl -n "$AGENT_NS" logs "$pod")" ||
+  fail "the agent did not load the policy key"
 
+# The console requires the token on its whole API, so the agent only shows up if its token works.
+kubectl -n "$NS" port-forward svc/ariguard-console-frontend :80 >"$work/pf.out" 2>&1 &
+pf=$!
+for _ in $(seq 30); do
+  port=$(sed -n 's/^Forwarding from 127.0.0.1:\([0-9]*\).*/\1/p' "$work/pf.out")
+  [[ -n $port ]] && break
+  sleep 1
+done
+[[ -n $port ]] || fail "port-forward to the console: $(cat "$work/pf.out")"
+api=http://127.0.0.1:$port/api/nodes
 node=$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')
 for _ in $(seq 30); do
-  nodes=$(kubectl get --raw "/api/v1/namespaces/$NS/services/ariguard-console-frontend:80/proxy/api/nodes" 2>/dev/null || true)
+  nodes=$(curl -fsS -H "Authorization: Bearer $token" "$api" 2>/dev/null || true)
   [[ $nodes == *"$node"* ]] && break
   sleep 2
 done
 [[ $nodes == *"$node"* ]] || fail "console never saw the agent on $node: $nodes"
 echo "console sees agent on $node"
+[[ $(curl -s -o /dev/null -w '%{http_code}' "$api") == 401 ]] || fail "the console API answers without the token"
 
 helm uninstall ariguard -n "$NS" --wait --timeout 3m
 if kubectl get namespace "$AGENT_NS" -o jsonpath='{.status.phase}' 2>/dev/null | grep -q Active; then
   kubectl wait --for=delete "namespace/$AGENT_NS" --timeout=120s || fail "$AGENT_NS left behind after uninstall"
 fi
-echo "PASS: chart installs under PSA baseline default, console restricted, agent privileged"
+echo "PASS: chart installs production-style under PSA baseline default, console restricted, agent privileged"

@@ -72,6 +72,8 @@ VERSION ?= $(shell cat $(CURDIR)/VERSION)
 HELM_CHART ?= deploy/helm/ariguard
 HELM_RELEASE ?= ariguard
 HELM_NS ?= ariguard
+# Values for helm-template/helm-install, e.g. HELM_ARGS="-f my-values.yaml" or HELM_ARGS="--set dev=true".
+HELM_ARGS ?=
 
 build-bench: ## Build the ariguard-bench performance CLI (Linux VM)
 	GOOS=linux go build -o bin/ariguard-bench ./agent/cmd/ariguard-bench
@@ -250,12 +252,9 @@ chart-package: ## Package the Helm chart at VERSION into bin/
 	@mkdir -p bin
 	helm package $(HELM_CHART) --version $(VERSION) --app-version $(VERSION) -d bin
 
-ci-helm: ci-version ## G8: Helm chart lint + rendered-manifest schema validation
-	helm lint $(HELM_CHART)
-	helm template $(HELM_RELEASE) $(HELM_CHART) -n $(HELM_NS) | kubeconform -strict -summary -ignore-missing-schemas -
-	helm template $(HELM_RELEASE) $(HELM_CHART) -n $(HELM_NS) --set console.enabled=false >/dev/null
-	helm template $(HELM_RELEASE) $(HELM_CHART) -n $(HELM_NS) --set rulegen.enabled=true | kubeconform -strict -summary -ignore-missing-schemas -
-	helm template $(HELM_RELEASE) $(HELM_CHART) -n $(HELM_NS) --set agent.prometheusRule.enabled=true --set-string agent.prometheusRule.labels.release=prom | kubeconform -strict -summary -ignore-missing-schemas -
+ci-helm: ci-version ## G8/P.7: Helm chart lint, safe-default checks and rendered-manifest schema validation
+	helm lint $(HELM_CHART) --set dev=true
+	HELM_CHART=$(HELM_CHART) HELM_RELEASE=$(HELM_RELEASE) HELM_NS=$(HELM_NS) testdata/scripts/helm-render-check.sh
 
 HELM_KIND_TAG ?= ci
 ci-helm-install: build-bpf build-agent golden ## G8: install the chart on kind with PSA baseline as the cluster default (docker, kind, helm)
@@ -317,14 +316,14 @@ console-frontend: ## Run the console frontend dev server (Vite)
 helm-lint: ## Lint the umbrella chart
 	helm lint $(HELM_CHART)
 
-helm-template: ## Render the chart to stdout
-	helm template $(HELM_RELEASE) $(HELM_CHART) -n $(HELM_NS)
+helm-template: ## Render the chart to stdout (values from HELM_ARGS)
+	helm template $(HELM_RELEASE) $(HELM_CHART) -n $(HELM_NS) $(HELM_ARGS)
 
 helm-package: ## Package the chart into dist/
 	helm package $(HELM_CHART) -d dist/
 
-helm-install: ## Install/upgrade the release (images from $(REGISTRY))
-	helm upgrade --install $(HELM_RELEASE) $(HELM_CHART) -n $(HELM_NS) --create-namespace
+helm-install: ## Install/upgrade the release (images from $(REGISTRY), values from HELM_ARGS)
+	helm upgrade --install $(HELM_RELEASE) $(HELM_CHART) -n $(HELM_NS) --create-namespace $(HELM_ARGS)
 
 helm-uninstall: ## Remove the release
 	helm uninstall $(HELM_RELEASE) -n $(HELM_NS)

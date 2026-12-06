@@ -76,7 +76,7 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: status.podIP
-            {{- if .Values.auth.token }}
+            {{- if include "ariguard.authEnabled" . }}
             {{- include "ariguard.authEnvVar" . | nindent 12 }}
             {{- end }}
           ports:
