@@ -9,6 +9,9 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"runtime"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -23,8 +26,8 @@ import (
 
 // S.3: a flood that overflows a ring must leave gaps in its per-CPU sequence numbers that add up to
 // the kernel's drop counter, and must not cost the kill record. The child is pinned to CPU 0 and
-// nothing reads the ring during the flood, so every drop is on CPU 0 and in one run. Drops at the
-// end of a sequence only show as a gap once that CPU sends its next record, so each test sends one.
+// nothing reads the ring during the flood. Drops at the end of a sequence only show as a gap once
+// that CPU sends its next record, so each test sends one more record afterwards.
 
 const (
 	auditFlood = 3000 // toggles, two AG_AUDIT records each: ~2x the ring
@@ -112,7 +115,11 @@ func TestExecEventLoss(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	runChild(t, "exec-loop:/bin/true|1")
+	// Any exec in the system can hit the full ring, on any CPU: one more exec per CPU shows them all.
+	for cpu := range runtime.NumCPU() {
+		t.Setenv(cpuEnv, strconv.Itoa(cpu))
+		runChild(t, "exec-loop:/bin/true|1")
+	}
 	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
 		if st, err = s.RingStat(); err != nil {
 			t.Fatal(err)
@@ -124,8 +131,8 @@ func TestExecEventLoss(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 	t.Logf("AG_EVENTS: dropped %d, lost %d, gaps %+v", st.Dropped, st.Lost, gaps)
-	if st.Lost != st.Dropped || len(gaps) != 1 || gaps[0].CPU != 0 {
-		t.Fatalf("lost %d, gaps %+v; want one gap on CPU 0 of %d", st.Lost, gaps, st.Dropped)
+	if st.Lost != st.Dropped || !slices.ContainsFunc(gaps, func(g seqgap.Gap) bool { return g.CPU == 0 }) {
+		t.Fatalf("lost %d, gaps %+v; want %d with a gap on CPU 0", st.Lost, gaps, st.Dropped)
 	}
 }
 
