@@ -13,6 +13,7 @@ import (
 	"github.com/CosminMilica/ariguard/agent/internal/audit"
 	"github.com/CosminMilica/ariguard/agent/internal/metrics"
 	"github.com/CosminMilica/ariguard/agent/internal/podmeta"
+	"github.com/CosminMilica/ariguard/agent/internal/seqgap"
 	"github.com/CosminMilica/ariguard/pkg/fsm"
 )
 
@@ -31,6 +32,9 @@ type Reader struct {
 	Recheck  map[string]string // S.2 coverage per hook, from loader.Object.Recheck
 	// StateStats returns AG_STATE occupancy (S.4); nil omits it.
 	StateStats func() metrics.StateStats
+	// S.3: gap trackers of AG_AUDIT and AG_AUDIT_PRIO, and the other rings' readers.
+	AuditGaps, PrioGaps *seqgap.Tracker
+	Rings               []metrics.RingReader
 }
 
 func (r Reader) Read() (metrics.Counters, error) {
@@ -49,6 +53,15 @@ func (r Reader) Read() (metrics.Counters, error) {
 		v := r.StateStats()
 		st = &v
 	}
+	rings := []metrics.RingStat{
+		{Ring: seqgap.RingAudit, Dropped: out[fsm.MetricAuditDropped], Lost: r.AuditGaps.Lost()},
+		{Ring: seqgap.RingPriority, Dropped: out[fsm.MetricPrioDropped], Lost: r.PrioGaps.Lost()},
+	}
+	for _, rr := range r.Rings {
+		if rs, err := rr.RingStat(); err == nil { // a stopped telemetry ring must not fail /metrics
+			rings = append(rings, rs)
+		}
+	}
 	return metrics.Counters{
 		Events:       out[fsm.MetricEvents],
 		Kills:        out[fsm.MetricKills],
@@ -58,6 +71,7 @@ func (r Reader) Read() (metrics.Counters, error) {
 		Toctou:       out[fsm.MetricToctou],
 		State:        st,
 		Recheck:      r.Recheck,
+		Rings:        rings,
 	}, nil
 }
 

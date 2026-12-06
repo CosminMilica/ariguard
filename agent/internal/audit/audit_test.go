@@ -54,6 +54,8 @@ func sample() []byte {
 	le.PutUint32(b[40:], fsm.ActionObserve)
 	le.PutUint32(b[44:], 0)
 	copy(b[48:], "cat")
+	le.PutUint64(b[64:], 7)
+	le.PutUint32(b[72:], 3)
 	return b
 }
 
@@ -65,6 +67,7 @@ func TestDecode(t *testing.T) {
 	want := fsm.AuditRecord{
 		CgroupID: 0x1122334455667788, TsNs: 123456789, Pid: 4242,
 		Hook: fsm.HookOpenat, Rule: 0, Event: 0, FromState: 0, ToState: 1, Action: fsm.ActionObserve,
+		Seq: 7, CPU: 3,
 	}
 	copy(want.Comm[:], "cat")
 	if r != want {

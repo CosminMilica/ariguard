@@ -15,6 +15,7 @@ const (
 	MapRules       = "AG_RULES"
 	MapPolicy      = "AG_POLICY"
 	MapAudit       = "AG_AUDIT"
+	MapAuditPrio   = "AG_AUDIT_PRIO" // kill and deny records only (S.3)
 	MapScratch     = "AG_SCRATCH"
 	MapPods        = "AG_PODS"
 	MapMetrics     = "AG_METRICS"
@@ -27,7 +28,7 @@ const (
 )
 
 // MapNames lists every contract map.
-var MapNames = []string{MapState, MapTransitions, MapBindings, MapRules, MapPolicy, MapAudit, MapScratch, MapPods, MapMetrics, MapPpid, MapConnDst, MapPath, MapArgv, MapLearn, MapLearnPods}
+var MapNames = []string{MapState, MapTransitions, MapBindings, MapRules, MapPolicy, MapAudit, MapAuditPrio, MapScratch, MapPods, MapMetrics, MapPpid, MapConnDst, MapPath, MapArgv, MapLearn, MapLearnPods}
 
 // LearnPrograms are the dedicated learn-mode emitters — a second program on each sys_enter_<hook>
 // tracepoint (F11). Attached only while learn-mode is on, to avoid hot-path overhead when off.

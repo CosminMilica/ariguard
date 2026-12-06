@@ -149,11 +149,12 @@ type nodeStats struct {
 	kills        int64
 	denies       int64
 	dropped      int64
+	lost         int64
 }
 
 // latestStats returns per-node stats derived from the two newest metric samples.
 func (a *API) latestStats() (map[string]nodeStats, error) {
-	rows, err := a.DB.Query(`SELECT node, ts, events, kills, denies, audit_dropped FROM (
+	rows, err := a.DB.Query(`SELECT node, ts, events, kills, denies, audit_dropped, events_lost FROM (
 		SELECT *, ROW_NUMBER() OVER (PARTITION BY node ORDER BY ts DESC) rn FROM metric_samples
 	) WHERE rn <= 2 ORDER BY node, ts DESC`)
 	if err != nil {
@@ -164,13 +165,13 @@ func (a *API) latestStats() (map[string]nodeStats, error) {
 	prev := map[string]struct{ ts, events int64 }{}
 	for rows.Next() {
 		var node string
-		var ts, ev, k, dn, d int64
-		if err := rows.Scan(&node, &ts, &ev, &k, &dn, &d); err != nil {
+		var ts, ev, k, dn, d, l int64
+		if err := rows.Scan(&node, &ts, &ev, &k, &dn, &d, &l); err != nil {
 			return nil, err
 		}
 		st, seen := out[node]
 		if !seen {
-			out[node] = nodeStats{kills: k, denies: dn, dropped: d}
+			out[node] = nodeStats{kills: k, denies: dn, dropped: d, lost: l}
 			prev[node] = struct{ ts, events int64 }{ts, ev}
 			continue
 		}

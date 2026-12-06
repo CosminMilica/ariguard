@@ -29,7 +29,7 @@ Transport: **push** for audit + register (captures SIGHUP reloads promptly),
 | KPI Workloads, FSM state breakdown | scrape `ariguard_workload_state{pod,ns,node,comm,rule}` |
 | KPI Events/sec, "Syscall events" chart | scrape `ariguard_events_total` → timeseries → rate |
 | KPI Mitigations, kills timeline | scrape `ariguard_kills_total` |
-| KPI Audit dropped | scrape `ariguard_audit_dropped_total` |
+| KPI Events lost, Nodes page "Lost" | scrape `ariguard_events_lost_total` (sum of rings) + `ariguard_audit_dropped_total` |
 | KPI Rules, Rules page (scope/states/window/terminal/hits) | register (bundle) + hits from audit |
 | KPI Agents, Nodes page (kernel/hooks/insns/status) | register + heartbeat freshness |
 | Workloads table (pod/ns/node/comm/rule/state/action) | scrape workload gauges + last action from audit |

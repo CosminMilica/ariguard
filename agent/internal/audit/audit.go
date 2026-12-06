@@ -19,7 +19,7 @@ import (
 )
 
 // RecordSize is the wire size of fsm.AuditRecord.
-const RecordSize = 64
+const RecordSize = 80
 
 var actionNames = [...]string{
 	fsm.ActionObserve:        "observe",

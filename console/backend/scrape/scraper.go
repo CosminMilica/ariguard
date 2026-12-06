@@ -102,7 +102,7 @@ func (s *Scraper) scrapeNode(ctx context.Context, t target) error {
 }
 
 func (s *Scraper) store(node string, samples []Sample) error {
-	var events, kills, denies, dropped float64
+	var events, kills, denies, dropped, lost float64
 	now := time.Now().UnixMilli()
 	tx, err := s.DB.Begin()
 	if err != nil {
@@ -121,6 +121,8 @@ func (s *Scraper) store(node string, samples []Sample) error {
 			denies += sm.Value
 		case "ariguard_audit_dropped_total":
 			dropped += sm.Value
+		case "ariguard_events_lost_total": // one series per ring
+			lost += sm.Value
 		case "ariguard_workload_state":
 			pod, rule := sm.Labels["pod"], sm.Labels["rule"]
 			idx := int(sm.Value)
@@ -154,8 +156,8 @@ func (s *Scraper) store(node string, samples []Sample) error {
 			return err
 		}
 	}
-	if _, err := tx.Exec(`INSERT INTO metric_samples(ts,node,events,kills,denies,audit_dropped) VALUES(?,?,?,?,?,?)`,
-		now, node, int64(events), int64(kills), int64(denies), int64(dropped)); err != nil {
+	if _, err := tx.Exec(`INSERT INTO metric_samples(ts,node,events,kills,denies,audit_dropped,events_lost) VALUES(?,?,?,?,?,?,?)`,
+		now, node, int64(events), int64(kills), int64(denies), int64(dropped), int64(lost)); err != nil {
 		return err
 	}
 

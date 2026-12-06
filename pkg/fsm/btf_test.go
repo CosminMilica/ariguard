@@ -110,6 +110,7 @@ func TestMapCapacitiesMatchObject(t *testing.T) {
 		{"AG_DENY", ebpf.LRUHash, MaxTrackedWorkloads, 8, 32},
 		{"AG_RECHECK", ebpf.LRUHash, MaxTrackedWorkloads, 8, 64},
 		{"AG_METRICS", ebpf.PerCPUArray, NumMetrics, 4, 8},
+		{"AG_SEQ", ebpf.PerCPUArray, NumSeq, 4, 8},
 		{"AG_PPID", ebpf.LRUHash, MaxTrackedWorkloads, 4, 4},
 		{"AG_CONNDST", ebpf.LRUHash, MaxTrackedWorkloads, 4, 8},
 		{"AG_PATH", ebpf.LRUHash, MaxTrackedWorkloads, 4, 40},
@@ -128,8 +129,10 @@ func TestMapCapacitiesMatchObject(t *testing.T) {
 				c.typ, c.maxEntries, c.keySize, c.valueSize)
 		}
 	}
-	if m, ok := spec.Maps["AG_AUDIT"]; !ok || m.Type != ebpf.RingBuf {
-		t.Errorf("AG_AUDIT missing or not a ring buffer")
+	for name, size := range map[string]uint32{"AG_AUDIT": AuditRingBytes, "AG_AUDIT_PRIO": AuditPrioRingBytes} {
+		if m, ok := spec.Maps[name]; !ok || m.Type != ebpf.RingBuf || m.MaxEntries != size {
+			t.Errorf("%s missing, not a ring buffer, or not %d bytes", name, size)
+		}
 	}
 	if m, ok := spec.Maps["AG_LEARN"]; !ok || m.Type != ebpf.RingBuf {
 		t.Errorf("AG_LEARN missing or not a ring buffer")

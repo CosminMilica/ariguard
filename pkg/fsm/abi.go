@@ -91,6 +91,17 @@ const (
 // AuditRingBytes is the byte size of AG_AUDIT; mirrors AUDIT_RING_BYTES in bpf/ariguard-ebpf.
 const AuditRingBytes = 256 * 1024
 
+// AuditPrioRingBytes is the byte size of AG_AUDIT_PRIO, the ring for kill and deny records (S.3);
+// mirrors AUDIT_PRIO_RING_BYTES.
+const AuditPrioRingBytes = 64 * 1024
+
+// AG_SEQ indices: the next per-CPU sequence number of each audit ring.
+const (
+	SeqAudit     uint32 = 0
+	SeqAuditPrio uint32 = 1
+	NumSeq       uint32 = 2
+)
+
 // BPFMapBytes is the pre-allocated, constant memory budget of the AG_* contract
 // maps: for each map, max_entries * (key_size + value_size), from the fixed specs
 // here (plus the audit ring's byte size). It does not vary with the number of
@@ -115,6 +126,8 @@ func BPFMapBytes() uint64 {
 	total += uint64(NumMetrics) * (u32 + 8)                    // AG_METRICS (u64 per index)
 	total += 1 * (u32 + uint64(PatternLen))                    // AG_SCRATCH ([u8; PatternLen])
 	total += AuditRingBytes                                    // AG_AUDIT
+	total += AuditPrioRingBytes                                // AG_AUDIT_PRIO
+	total += uint64(NumSeq) * (u32 + 8)                        // AG_SEQ
 	return total
 }
 
@@ -126,7 +139,8 @@ const (
 	MetricDenies       uint32 = 3
 	MetricReadFailed   uint32 = 4
 	MetricToctou       uint32 = 5
-	NumMetrics         uint32 = 6
+	MetricPrioDropped  uint32 = 6
+	NumMetrics         uint32 = 7
 )
 
 // FsmKey keys AG_STATE; ID is the cgroup id or the tgid per the rule's scope. 16 bytes.
@@ -192,7 +206,8 @@ type Policy struct {
 	_        uint32
 }
 
-// AuditRecord is emitted to AG_AUDIT on a state change or a non-observe action. 64 bytes.
+// AuditRecord is emitted on a state change or a non-observe action: kill and deny records to
+// AG_AUDIT_PRIO, the rest to AG_AUDIT. Seq is the ring's per-CPU sequence number (S.3). 80 bytes.
 type AuditRecord struct {
 	CgroupID  uint64
 	TsNs      uint64
@@ -205,6 +220,9 @@ type AuditRecord struct {
 	Action    uint32
 	Enforced  uint32
 	Comm      [CommLen]byte
+	Seq       uint64
+	CPU       uint32
+	_         uint32
 }
 
 // ConnDst mirrors the AG_CONNDST value: the observed IPv4 connect destination of a tgid (B3),

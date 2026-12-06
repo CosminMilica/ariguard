@@ -8,7 +8,8 @@ Runs as a DaemonSet, one instance per node. Responsibilities:
   quarantine) and expose them to the control plane.
 - **audit** — drain the kernel ring buffer and stream events upstream. Each event
   carries `ppid` plus the container image and image_id (from pod metadata); the
-  `AuditRecord` wire size is 72 bytes.
+  `AuditRecord` wire size is 80 bytes. It reads `AG_AUDIT` and `AG_AUDIT_PRIO` (kill and
+  deny) and reports gaps in their per-CPU sequence numbers ([S.3](../docs/s3-event-loss.md)).
 - **responder** (`internal/responder`) — on a confirmed terminal mitigation
   (enforced kill/deny) quarantines the offending pod. Gated by
   `--isolate=off|dryrun|on` (default `off`): it labels the pod

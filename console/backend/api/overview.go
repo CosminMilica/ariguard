@@ -22,11 +22,12 @@ func (a *API) overview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var eps float64
-	var killsTotal, dropped int64
+	var killsTotal, dropped, lost int64
 	for _, s := range stats {
 		eps += s.eventsPerSec
 		killsTotal += s.kills + s.denies
 		dropped += s.dropped
+		lost += s.lost
 	}
 
 	states := map[string]int{"normal": 0, "suspicious": 0, "escalating": 0, "breakout_imminent": 0, "compromised": 0}
@@ -81,6 +82,7 @@ func (a *API) overview(w http.ResponseWriter, r *http.Request) {
 			"kills":          kills,
 			"kills_total":    killsTotal,
 			"audit_dropped":  dropped,
+			"events_lost":    lost,
 			"rules":          nrules,
 			"agents":         nagents,
 		},

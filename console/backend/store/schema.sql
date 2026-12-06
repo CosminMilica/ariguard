@@ -58,7 +58,8 @@ CREATE TABLE IF NOT EXISTS metric_samples (
   events INTEGER NOT NULL DEFAULT 0,
   kills INTEGER NOT NULL DEFAULT 0,
   denies INTEGER NOT NULL DEFAULT 0,
-  audit_dropped INTEGER NOT NULL DEFAULT 0
+  audit_dropped INTEGER NOT NULL DEFAULT 0,
+  events_lost INTEGER NOT NULL DEFAULT 0 -- gaps in the agent's ring sequence numbers (S.3)
 );
 CREATE INDEX IF NOT EXISTS idx_samples_node_ts ON metric_samples(node, ts);
 

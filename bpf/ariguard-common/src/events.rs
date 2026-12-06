@@ -31,4 +31,8 @@ pub struct ExecEvent {
     pub argv_len: u32,
     pub comm: [u8; COMM_LEN],
     pub argv: [u8; EXEC_ARGV_LEN],
+    /// Per-CPU sequence number: a gap means events were dropped (S.3).
+    pub seq: u64,
+    pub cpu: u32,
+    pub _pad: u32,
 }

@@ -265,7 +265,7 @@ Every new hook, rule and event type is reviewed against this table.
 |---|---|---|---|
 | TOCTOU: eBPF cannot take kernel locks; read data after the kernel copied it | FSM matches `sys_enter_*` **user** pointers; with BPF LSM, `file_open` / `bprm_check_security` / `socket_connect` / `unix_stream_connect` re-check them on the kernel's copy ([S.2](s2-toctou-recheck.md)) | kernels without BPF LSM; AF_UNIX datagram sockets | S.2 |
 | Page faults: paged-out user memory is unreadable | the path hooks audit a failed read as `unreadable` (S.1); with BPF LSM the re-check matches the kernel's copy, so the rule still applies (S.2) | without BPF LSM: a path in an untouched page (fresh `mmap`) evades the rule, visibly | S.1, S.2 |
-| Event overload: missed, lost, overwritten events | `AG_AUDIT` 256 KiB, `AG_EVENTS` 1 MiB, per-CPU drop counters only, no gap detection; `AG_STATE` is a `HASH` with an agent sweep and a full-map gauge (S.4) | A flood hides audit records | S.3, S.4 |
+| Event overload: missed, lost, overwritten events | per-CPU sequence numbers on every ring, gaps reported by the agent (`events_lost`, `ariguard_events_lost_total`); kill and deny records in their own ring `AG_AUDIT_PRIO`; drop alerts ([S.3](s3-event-loss.md)); `AG_STATE` is a `HASH` with an agent sweep and a full-map gauge (S.4) | a loop of deny hits can fill the priority ring | S.3, S.4 |
 | Truncation: 512 B stack vs 4,096 B paths | 31-byte prefix; with BPF LSM matched on `d_path` (open, exec) or the server's bound name (unix connect) | without BPF LSM: `//`, `/./`, relative + `dirfd`, symlinks bypass a path predicate; exec of a symlinked name | S.2 |
 | Instruction limits | separate programs, verifier gate (E0.1) | covered | — |
 | Probes not invoked (kretprobe limit) | no kprobes/kretprobes | covered while `ev_*` uses fexit, not kretprobe | — |
@@ -339,7 +339,7 @@ v1 steps, kept for reference:
 |---|---|
 | Verifier budget on 5.15 | separate `ev_*` programs; global functions / tail calls; budget gate in CI |
 | Event volume and cost | in-kernel filters, per-cgroup rate limits, TTL; measure per-node GB/day in E1 |
-| Ringbuf drops = blind spots | drop counters exported + alert; sizing tested under `ci-soak`; sequence numbers (S.3) |
+| Ringbuf drops = blind spots | drop counters and sequence gaps exported + alert, kill/deny in their own ring (S.3); sizing tested under `ci-soak` |
 | Evasion through eBPF blind spots (TOCTOU, page faults, overload) | §4.1: LSM re-check (S.2), fail-closed reads (S.1), loss detection (S.3, S.4) |
 | Host kills take down a node | host enforcement off by default, allowlist, dry-run first |
 | Secrets in argv / paths | redaction in the agent before export |

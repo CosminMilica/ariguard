@@ -52,6 +52,10 @@ static AG_EVENTS: RingBuf<ExecEvent, EVENTS_RING_BYTES> = RingBuf::new();
 #[btf_map]
 static AG_EV_METRICS: PerCpuArray<u64, 2> = PerCpuArray::new();
 
+// Next AG_EVENTS sequence number per CPU (S.3).
+#[btf_map]
+static AG_EV_SEQ: PerCpuArray<u64, 1> = PerCpuArray::new();
+
 #[inline(always)]
 fn off(v: &u32) -> Option<u64> {
     let o = unsafe { read_volatile(v) };
@@ -71,6 +75,19 @@ fn load<T: Copy>(base: u64, off: Option<u64>) -> Option<T> {
     Some(unsafe { read_volatile((base + off) as *const T) })
 }
 
+// Takes the next sequence number before the reserve, so a dropped event leaves a gap.
+#[inline(always)]
+fn next_seq() -> u64 {
+    match AG_EV_SEQ.get_ptr_mut(0) {
+        Some(p) => unsafe {
+            let seq = *p;
+            *p = seq + 1;
+            seq
+        },
+        None => 0,
+    }
+}
+
 #[inline(always)]
 fn count(i: u32) {
     if let Some(c) = AG_EV_METRICS.get_ptr_mut(i) {
@@ -84,6 +101,7 @@ fn count(i: u32) {
 pub fn ev_exec(ctx: BtfTracePointContext) -> i32 {
     let task: *const c_void = ctx.arg(0);
     let task = task as u64;
+    let seq = next_seq();
     let Some(mut entry) = AG_EVENTS.reserve(0) else {
         count(METRIC_DROPPED);
         return 0;
@@ -107,6 +125,9 @@ pub fn ev_exec(ctx: BtfTracePointContext) -> i32 {
         addr_of_mut!((*e).uid).write(uid_gid as u32);
         addr_of_mut!((*e).gid).write((uid_gid >> 32) as u32);
         addr_of_mut!((*e).comm).write(bpf_get_current_comm().unwrap_or([0; 16]));
+        addr_of_mut!((*e).seq).write(seq);
+        addr_of_mut!((*e).cpu).write(generated::bpf_get_smp_processor_id());
+        addr_of_mut!((*e)._pad).write(0);
     }
 
     let mut flags = 0;

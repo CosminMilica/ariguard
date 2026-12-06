@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"os"
+	"time"
 
 	"github.com/cilium/ebpf"
 	"github.com/cilium/ebpf/btf"
@@ -16,6 +18,8 @@ import (
 	"github.com/cilium/ebpf/ringbuf"
 	"github.com/cilium/ebpf/rlimit"
 
+	"github.com/CosminMilica/ariguard/agent/internal/metrics"
+	"github.com/CosminMilica/ariguard/agent/internal/seqgap"
 	"github.com/CosminMilica/ariguard/agent/internal/telemetry"
 )
 
@@ -49,6 +53,7 @@ func Spec(path string) (*ebpf.CollectionSpec, map[string]uint32, error) {
 type Sensor struct {
 	coll *ebpf.Collection
 	link link.Link
+	gaps *seqgap.Tracker
 }
 
 // Open loads spec and attaches ev_exec.
@@ -74,7 +79,7 @@ func Open(spec *ebpf.CollectionSpec, opts ebpf.CollectionOptions) (*Sensor, erro
 		coll.Close()
 		return nil, fmt.Errorf("attach %s: %w", telemetry.ProgramExec, err)
 	}
-	return &Sensor{coll: coll, link: l}, nil
+	return &Sensor{coll: coll, link: l, gaps: seqgap.New(seqgap.RingExec)}, nil
 }
 
 // Load is Spec followed by Open with default options.
@@ -89,8 +94,9 @@ func Load(path string) (*Sensor, error) {
 // VerifierLog is ev_exec's verifier log (set when loaded with a log level).
 func (s *Sensor) VerifierLog() string { return s.coll.Programs[telemetry.ProgramExec].VerifierLog }
 
-// Read calls fn for every exec event until ctx is done.
-func (s *Sensor) Read(ctx context.Context, fn func(telemetry.Exec), log *slog.Logger) error {
+// Read calls fn for every exec event and gap, if non-nil, for every gap in the events' per-CPU
+// sequence numbers (S.3) until ctx is done.
+func (s *Sensor) Read(ctx context.Context, fn func(telemetry.Exec), gap func(seqgap.Gap), log *slog.Logger) error {
 	rd, err := ringbuf.NewReader(s.coll.Maps[telemetry.MapEvents])
 	if err != nil {
 		return fmt.Errorf("open %s: %w", telemetry.MapEvents, err)
@@ -98,8 +104,21 @@ func (s *Sensor) Read(ctx context.Context, fn func(telemetry.Exec), log *slog.Lo
 	stop := context.AfterFunc(ctx, func() { _ = rd.Close() })
 	defer stop()
 	defer func() { _ = rd.Close() }()
+	emit := func(gs []seqgap.Gap) {
+		for _, g := range gs {
+			log.Warn("telemetry events lost", "ring", g.Ring, "cpu", g.CPU, "lost", g.Lost)
+			if gap != nil {
+				gap(g)
+			}
+		}
+	}
 	for {
+		rd.SetDeadline(time.Now().Add(time.Second))
 		rec, err := rd.Read()
+		if errors.Is(err, os.ErrDeadlineExceeded) {
+			emit(s.gaps.Flush(time.Now()))
+			continue
+		}
 		if errors.Is(err, ringbuf.ErrClosed) {
 			return nil
 		}
@@ -111,6 +130,7 @@ func (s *Sensor) Read(ctx context.Context, fn func(telemetry.Exec), log *slog.Lo
 			log.Warn("drop telemetry sample", "err", err)
 			continue
 		}
+		emit(s.gaps.Observe(ev.CPU, ev.Seq, ev.TsNs, time.Now()))
 		fn(ev)
 	}
 }
@@ -118,11 +138,29 @@ func (s *Sensor) Read(ctx context.Context, fn func(telemetry.Exec), log *slog.Lo
 // Stream writes every exec event to w as a JSON line until ctx is done.
 func (s *Sensor) Stream(ctx context.Context, w io.Writer, log *slog.Logger) error {
 	enc := json.NewEncoder(w)
-	return s.Read(ctx, func(ev telemetry.Exec) {
-		if err := enc.Encode(ev); err != nil {
+	write := func(v any) {
+		if err := enc.Encode(v); err != nil {
 			log.Warn("write telemetry", "err", err)
 		}
-	}, log)
+	}
+	return s.Read(ctx, func(ev telemetry.Exec) { write(ev) }, func(g seqgap.Gap) { write(g) }, log)
+}
+
+// RingStat reports AG_EVENTS drops (kernel) and sequence gaps (agent).
+func (s *Sensor) RingStat() (metrics.RingStat, error) {
+	m := s.coll.Maps[telemetry.MapEvMetrics]
+	if m == nil {
+		return metrics.RingStat{}, fmt.Errorf("telemetry object lacks %s", telemetry.MapEvMetrics)
+	}
+	var perCPU []uint64
+	if err := m.Lookup(telemetry.MetricDropped, &perCPU); err != nil {
+		return metrics.RingStat{}, fmt.Errorf("read %s: %w", telemetry.MapEvMetrics, err)
+	}
+	st := metrics.RingStat{Ring: seqgap.RingExec, Lost: s.gaps.Lost()}
+	for _, v := range perCPU {
+		st.Dropped += v
+	}
+	return st, nil
 }
 
 // Close detaches and unloads the collection.

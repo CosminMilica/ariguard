@@ -6,6 +6,7 @@ package integration
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -17,6 +18,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -31,6 +33,7 @@ import (
 	"github.com/CosminMilica/ariguard/agent/internal/podmeta"
 	"github.com/CosminMilica/ariguard/agent/internal/policy"
 	"github.com/CosminMilica/ariguard/agent/internal/policy/kmap"
+	"github.com/CosminMilica/ariguard/agent/internal/seqgap"
 	"github.com/CosminMilica/ariguard/pkg/fsm"
 )
 
@@ -146,6 +149,18 @@ func runSteps(steps []string) {
 			}
 		case "race-open": // race-open:<benign>|<protected>|<n>: see raceOpen
 			raceOpen(arg)
+		case "toggle": // toggle:<a>|<b>|<n>: opens a then b, n times (S.3 audit flood)
+			a, rest, _ := strings.Cut(arg, "|")
+			b, n, _ := strings.Cut(rest, "|")
+			for range parseNum(n) {
+				_, _ = unix.Open(a, unix.O_RDONLY, 0)
+				_, _ = unix.Open(b, unix.O_RDONLY, 0)
+			}
+		case "exec-loop": // exec-loop:<path>|<n>: runs path n times (S.3 exec flood)
+			path, n, _ := strings.Cut(arg, "|")
+			for range parseNum(n) {
+				_ = exec.Command(path).Run()
+			}
 		case "unshare": // unshare:0x<hex> -> HookUnshare with those clone flags
 			_ = unix.Unshare(int(parseNum(arg)))
 		case "execveat": // -> HookExecveat; best-effort, the call itself may fail
@@ -440,10 +455,19 @@ func testBundle(window time.Duration) *fsm.Bundle {
 }
 
 type harness struct {
-	obj  *loader.Object
-	maps kmap.KernelMaps
-	rd   *ringbuf.Reader
-	meta fsm.Meta
+	obj   *loader.Object
+	maps  kmap.KernelMaps
+	rings []*harnessRing // AG_AUDIT, AG_AUDIT_PRIO
+	meta  fsm.Meta
+}
+
+// harnessRing is one audit ring with the tracker of its sequence numbers (S.3).
+type harnessRing struct {
+	rd    *ringbuf.Reader
+	gaps  *seqgap.Tracker
+	err   error
+	recs  []fsm.AuditRecord
+	found []seqgap.Gap // every gap declared so far
 }
 
 func setup(t *testing.T) *harness {
@@ -483,13 +507,61 @@ func newHarness(t *testing.T, obj *loader.Object, b *fsm.Bundle) *harness {
 	if stats, err := ebpf.EnableStats(uint32(unix.BPF_STATS_RUN_TIME)); err == nil {
 		t.Cleanup(func() { _ = stats.Close() })
 	}
-	var err error
-	h.rd, err = ringbuf.NewReader(obj.Maps.Audit)
-	if err != nil {
-		t.Fatalf("ring buffer: %v", err)
+	for _, r := range []struct {
+		m    *ebpf.Map
+		name string
+	}{{obj.Maps.Audit, seqgap.RingAudit}, {obj.Maps.AuditPrio, seqgap.RingPriority}} {
+		rd, err := ringbuf.NewReader(r.m)
+		if err != nil {
+			t.Fatalf("ring buffer %s: %v", r.name, err)
+		}
+		t.Cleanup(func() { _ = rd.Close() })
+		h.rings = append(h.rings, &harnessRing{rd: rd, gaps: seqgap.New(r.name)})
 	}
-	t.Cleanup(func() { _ = h.rd.Close() })
 	return h
+}
+
+// drain reads both audit rings until each is idle for a second and returns cgID's records in
+// timestamp order. Every record, whatever its cgroup, feeds its ring's gap tracker.
+func (h *harness) drain(t *testing.T, cgID uint64) []fsm.AuditRecord {
+	t.Helper()
+	var wg sync.WaitGroup
+	for _, r := range h.rings {
+		r.err, r.recs = nil, nil
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			r.rd.SetDeadline(time.Now().Add(time.Second))
+			for {
+				rec, err := r.rd.Read()
+				if errors.Is(err, os.ErrDeadlineExceeded) {
+					return
+				}
+				if err == nil {
+					var a fsm.AuditRecord
+					if a, err = audit.Decode(rec.RawSample); err == nil {
+						r.found = append(r.found, r.gaps.Observe(a.CPU, a.Seq, a.TsNs, time.Now())...)
+						if a.CgroupID == cgID {
+							r.recs = append(r.recs, a)
+						}
+						continue
+					}
+				}
+				r.err = err
+				return
+			}
+		}()
+	}
+	wg.Wait()
+	var out []fsm.AuditRecord
+	for _, r := range h.rings {
+		if r.err != nil {
+			t.Fatalf("read ring buffer: %v", r.err)
+		}
+		out = append(out, r.recs...)
+	}
+	slices.SortStableFunc(out, func(a, b fsm.AuditRecord) int { return cmp.Compare(a.TsNs, b.TsNs) })
+	return out
 }
 
 func (h *harness) apply(t *testing.T, b *fsm.Bundle) {
@@ -516,23 +588,10 @@ func (h *harness) run(t *testing.T, steps ...string) []audit.Event {
 	}
 
 	var events []audit.Event
-	h.rd.SetDeadline(time.Now().Add(time.Second))
-	for {
-		rec, err := h.rd.Read()
-		if errors.Is(err, os.ErrDeadlineExceeded) {
-			return events
-		}
-		if err != nil {
-			t.Fatalf("read ring buffer: %v", err)
-		}
-		r, err := audit.Decode(rec.RawSample)
-		if err != nil {
-			t.Fatalf("decode: %v", err)
-		}
-		if r.CgroupID == cgID {
-			events = append(events, audit.NewEvent(r, &h.meta, podmeta.Info{}))
-		}
+	for _, r := range h.drain(t, cgID) {
+		events = append(events, audit.NewEvent(r, &h.meta, podmeta.Info{}))
 	}
+	return events
 }
 
 // states returns the states rule reached, in order.
@@ -690,24 +749,7 @@ func (h *harness) runOut(t *testing.T, pod bool, steps ...string) (bool, string,
 		}
 	}
 
-	var records []fsm.AuditRecord
-	h.rd.SetDeadline(time.Now().Add(time.Second))
-	for {
-		rec, err := h.rd.Read()
-		if errors.Is(err, os.ErrDeadlineExceeded) {
-			return killed, stdout.String(), records
-		}
-		if err != nil {
-			t.Fatalf("read ring buffer: %v", err)
-		}
-		r, err := audit.Decode(rec.RawSample)
-		if err != nil {
-			t.Fatalf("decode: %v", err)
-		}
-		if r.CgroupID == cgID {
-			records = append(records, r)
-		}
-	}
+	return killed, stdout.String(), h.drain(t, cgID)
 }
 
 // killRecord returns the first audit record whose action is kill.
@@ -817,24 +859,7 @@ func (h *harness) runProbe(t *testing.T, enforce uint32, pod bool, mountDir stri
 		}
 	}
 
-	var records []fsm.AuditRecord
-	h.rd.SetDeadline(time.Now().Add(time.Second))
-	for {
-		rec, err := h.rd.Read()
-		if errors.Is(err, os.ErrDeadlineExceeded) {
-			return code, records
-		}
-		if err != nil {
-			t.Fatalf("read ring buffer: %v", err)
-		}
-		r, err := audit.Decode(rec.RawSample)
-		if err != nil {
-			t.Fatalf("decode: %v", err)
-		}
-		if r.CgroupID == cgID {
-			records = append(records, r)
-		}
-	}
+	return code, h.drain(t, cgID)
 }
 
 // TestDeny covers the Phase 2b deny path: the escape chain's host_mount transition

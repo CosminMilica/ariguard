@@ -62,6 +62,12 @@ agent:
       memory: 512Mi
   maxUnavailable: 10%
   minReadySeconds: 30
+  # Alerts on lost audit and telemetry records (S.3), as a prometheus-operator PrometheusRule (needs
+  # its CRD). labels selects the rule into your Prometheus, e.g. {release: kube-prometheus-stack}.
+  prometheusRule:
+    enabled: false
+    labels: {}
+    window: 5m
   # Linux nodes only; skip Fargate and virtual-kubelet nodes, which cannot run a privileged DaemonSet.
   affinity:
     nodeAffinity:

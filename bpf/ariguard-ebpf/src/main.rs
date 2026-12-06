@@ -22,6 +22,7 @@ use aya_ebpf::{
         bpf_get_current_cgroup_id, bpf_get_current_comm, bpf_get_current_pid_tgid,
         bpf_ktime_get_ns, bpf_probe_read_kernel, bpf_probe_read_kernel_str_bytes,
         bpf_probe_read_user, bpf_probe_read_user_str_bytes, bpf_send_signal,
+        generated::bpf_get_smp_processor_id,
     },
     macros::{btf_map, lsm, tracepoint},
     programs::{LsmContext, TracePointContext},
@@ -33,6 +34,8 @@ use aya_ebpf::{
 pub static LICENSE: [u8; 4] = *b"GPL\0";
 
 const AUDIT_RING_BYTES: usize = 256 * 1024;
+// Kill and deny records only, so an observe flood on AG_AUDIT cannot drop them (S.3).
+const AUDIT_PRIO_RING_BYTES: usize = 64 * 1024;
 
 // cgroup v2 root (kernfs inode 1); host processes outside any cgroup are ignored.
 const ROOT_CGROUP_ID: u64 = 1;
@@ -61,14 +64,15 @@ const EPERM: i32 = 1;
 const DENY_TOKEN_TTL_NS: u64 = 1_000_000_000;
 
 // AG_METRICS per-CPU counters; indices mirror pkg/fsm (events, kills, audit_dropped, denies,
-// read_failed, toctou_mismatches).
-const NUM_METRICS: usize = 6;
+// read_failed, toctou_mismatches, priority_dropped).
+const NUM_METRICS: usize = 7;
 const METRIC_EVENTS: u32 = 0;
 const METRIC_KILLS: u32 = 1;
 const METRIC_AUDIT_DROPPED: u32 = 2;
 const METRIC_DENIES: u32 = 3;
 const METRIC_READ_FAILED: u32 = 4;
 const METRIC_TOCTOU: u32 = 5;
+const METRIC_PRIO_DROPPED: u32 = 6;
 
 #[btf_map]
 static AG_POLICY: Array<Policy, 1> = Array::new();
@@ -92,6 +96,13 @@ static AG_STATE: HashMap<FsmKey, FsmState, { ariguard_common::MAX_TRACKED_WORKLO
 static AG_AUDIT: RingBuf<AuditRecord, AUDIT_RING_BYTES> = RingBuf::new();
 
 #[btf_map]
+static AG_AUDIT_PRIO: RingBuf<AuditRecord, AUDIT_PRIO_RING_BYTES> = RingBuf::new();
+
+// Next sequence number per CPU: index 0 AG_AUDIT, 1 AG_AUDIT_PRIO.
+#[btf_map]
+static AG_SEQ: PerCpuArray<u64, 2> = PerCpuArray::new();
+
+#[btf_map]
 static AG_SCRATCH: PerCpuArray<[u8; PATTERN_LEN], 1> = PerCpuArray::new();
 
 // Pod cgroup ids that are mitigation candidates (F2); the agent populates it from
@@ -99,7 +110,7 @@ static AG_SCRATCH: PerCpuArray<[u8; PATTERN_LEN], 1> = PerCpuArray::new();
 #[btf_map]
 static AG_PODS: LruHashMap<u64, u8, { MAX_TRACKED_WORKLOADS as usize }> = LruHashMap::new();
 
-// Per-CPU counters read by the agent (F7). Indices: events, kills, audit_dropped, denies.
+// Per-CPU counters read by the agent (F7). Indices: METRIC_*.
 #[btf_map]
 static AG_METRICS: PerCpuArray<u64, NUM_METRICS> = PerCpuArray::new();
 
@@ -683,31 +694,73 @@ fn advance(rule: u32, event: u32, hook_kill: u32, cgroup_id: u64, tgid: u32) -> 
         let _ = AG_DENY.insert(&pid_tgid, &token, 0);
     }
 
+    // Keep the condition here and the call last: either change costs +55-96% on 5.15 (S.3).
     if next_state != state || action != ACTION_OBSERVE {
-        if let Some(mut entry) = AG_AUDIT.reserve(0) {
-            let comm = bpf_get_current_comm().unwrap_or([0u8; 16]);
-            entry.write(AuditRecord {
-                cgroup_id,
-                ts_ns: now,
-                pid: tgid,
-                hook,
-                rule,
-                event,
-                from_state: state,
-                to_state: next_state,
-                action,
-                enforced: enforced as u32,
-                comm,
-            });
-            entry.submit(0);
-        } else {
-            bump_metric(METRIC_AUDIT_DROPPED);
-        }
+        ag_audit(
+            pack(hook, rule),
+            pack(event, state),
+            pack(next_state, action),
+            enforced as u64,
+        );
     }
 
     // The caller (handle, inlined into the tracepoint program) issues the SIGKILL: see the header
     // note on why send_signal cannot live in this subprogram.
     enforced
+}
+
+#[inline(always)]
+fn pack(lo: u32, hi: u32) -> u64 {
+    lo as u64 | (hi as u64) << 32
+}
+
+// Emits one AuditRecord for the current task (args packed lo | hi << 32). Kill and deny records go
+// to AG_AUDIT_PRIO, the rest to AG_AUDIT. Every record takes the ring's next per-CPU sequence
+// number before the reserve, so each dropped record leaves exactly one gap for the agent (S.3).
+// Global: verified once, so the extra lookups stay out of advance()'s state space.
+#[unsafe(no_mangle)]
+#[inline(never)]
+pub extern "C" fn ag_audit(hook_rule: u64, event_from: u64, to_action: u64, enforced: u64) -> u32 {
+    let action = (to_action >> 32) as u32;
+    let prio = action == ACTION_KILL || action == ACTION_DENY;
+    let mut seq = 0;
+    if let Some(p) = AG_SEQ.get_ptr_mut(prio as u32) {
+        unsafe {
+            seq = *p;
+            *p = seq + 1;
+        }
+    }
+    let entry = if prio {
+        AG_AUDIT_PRIO.reserve(0)
+    } else {
+        AG_AUDIT.reserve(0)
+    };
+    let Some(mut entry) = entry else {
+        bump_metric(if prio {
+            METRIC_PRIO_DROPPED
+        } else {
+            METRIC_AUDIT_DROPPED
+        });
+        return 0;
+    };
+    entry.write(AuditRecord {
+        cgroup_id: unsafe { bpf_get_current_cgroup_id() },
+        ts_ns: unsafe { bpf_ktime_get_ns() },
+        pid: (bpf_get_current_pid_tgid() >> 32) as u32,
+        hook: hook_rule as u32,
+        rule: (hook_rule >> 32) as u32,
+        event: event_from as u32,
+        from_state: (event_from >> 32) as u32,
+        to_state: to_action as u32,
+        action,
+        enforced: (enforced & 1) as u32,
+        comm: bpf_get_current_comm().unwrap_or([0u8; 16]),
+        seq,
+        cpu: unsafe { bpf_get_smp_processor_id() },
+        _pad: 0,
+    });
+    entry.submit(0);
+    0
 }
 
 // Consumes a deny token armed by the tracepoint for the current task (phase 2b). Returns
@@ -734,26 +787,12 @@ fn lsm_verdict(hook: u32) -> i32 {
         return 0;
     }
 
-    let cgroup_id = unsafe { bpf_get_current_cgroup_id() };
-    if let Some(mut entry) = AG_AUDIT.reserve(0) {
-        let comm = bpf_get_current_comm().unwrap_or([0u8; 16]);
-        entry.write(AuditRecord {
-            cgroup_id,
-            ts_ns: now,
-            pid: (pid_tgid >> 32) as u32,
-            hook: token.hook,
-            rule: token.rule,
-            event: token.event,
-            from_state: token.from_state,
-            to_state: token.to_state,
-            action: ACTION_DENY,
-            enforced: 1,
-            comm,
-        });
-        entry.submit(0);
-    } else {
-        bump_metric(METRIC_AUDIT_DROPPED);
-    }
+    ag_audit(
+        pack(token.hook, token.rule),
+        pack(token.event, token.from_state),
+        pack(token.to_state, ACTION_DENY),
+        1,
+    );
     bump_metric(METRIC_DENIES);
     -EPERM
 }
@@ -988,27 +1027,14 @@ pub extern "C" fn ag_rc_binding(hook: u64, i: u64, view: u64) -> u32 {
 }
 
 #[inline(always)]
-fn audit_mismatch(cgroup_id: u64, tgid: u32, hook: u32, rule: u32, event: u32) {
+fn audit_mismatch(hook: u32, rule: u32, event: u32) {
     bump_metric(METRIC_TOCTOU);
-    if let Some(mut entry) = AG_AUDIT.reserve(0) {
-        let comm = bpf_get_current_comm().unwrap_or([0u8; 16]);
-        entry.write(AuditRecord {
-            cgroup_id,
-            ts_ns: unsafe { bpf_ktime_get_ns() },
-            pid: tgid,
-            hook,
-            rule,
-            event,
-            from_state: 0,
-            to_state: 0,
-            action: ACTION_TOCTOU_MISMATCH,
-            enforced: 0,
-            comm,
-        });
-        entry.submit(0);
-    } else {
-        bump_metric(METRIC_AUDIT_DROPPED);
-    }
+    ag_audit(
+        pack(hook, rule),
+        pack(event, 0),
+        pack(0, ACTION_TOCTOU_MISMATCH),
+        0,
+    );
 }
 
 // Catch-up for binding `i`: the kernel copy matches but sys_enter did not advance its rule.
@@ -1031,7 +1057,7 @@ pub extern "C" fn ag_catch_up(hook: u64, i: u64, can_kill: u64) -> u32 {
     }
     let cgroup_id = unsafe { bpf_get_current_cgroup_id() };
     let tgid = (bpf_get_current_pid_tgid() >> 32) as u32;
-    audit_mismatch(cgroup_id, tgid, hook, rule, event);
+    audit_mismatch(hook, rule, event);
     bump_metric(METRIC_EVENTS);
     advance(
         rule,
@@ -1089,8 +1115,6 @@ fn audit_decoys(hook: u32, decoy: u32) {
         return;
     };
     let count = unsafe { (*hb).count } as usize;
-    let cgroup_id = unsafe { bpf_get_current_cgroup_id() };
-    let tgid = (bpf_get_current_pid_tgid() >> 32) as u32;
     let mut left = decoy;
     for i in 0..MAX_BINDINGS_PER_HOOK {
         if i >= count || left == 0 {
@@ -1104,7 +1128,7 @@ fn audit_decoys(hook: u32, decoy: u32) {
             continue;
         }
         left &= !(1 << b.rule);
-        audit_mismatch(cgroup_id, tgid, hook, b.rule, b.event);
+        audit_mismatch(hook, b.rule, b.event);
     }
 }
 
@@ -1449,25 +1473,12 @@ fn audit_unreadable(hook: u32) {
         return;
     }
     bump_metric(METRIC_READ_FAILED);
-    if let Some(mut entry) = AG_AUDIT.reserve(0) {
-        let comm = bpf_get_current_comm().unwrap_or([0u8; 16]);
-        entry.write(AuditRecord {
-            cgroup_id,
-            ts_ns: unsafe { bpf_ktime_get_ns() },
-            pid: (bpf_get_current_pid_tgid() >> 32) as u32,
-            hook,
-            rule: RULE_NONE,
-            event: EVENT_UNREADABLE,
-            from_state: STATE_INITIAL,
-            to_state: STATE_INITIAL,
-            action: ACTION_OBSERVE,
-            enforced: 0,
-            comm,
-        });
-        entry.submit(0);
-    } else {
-        bump_metric(METRIC_AUDIT_DROPPED);
-    }
+    ag_audit(
+        pack(hook, RULE_NONE),
+        pack(EVENT_UNREADABLE, STATE_INITIAL),
+        pack(STATE_INITIAL, ACTION_OBSERVE),
+        0,
+    );
 }
 
 #[cfg(not(test))]

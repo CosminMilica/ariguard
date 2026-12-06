@@ -8,8 +8,15 @@ import (
 )
 
 const (
-	ProgramExec = "ev_exec"
-	MapEvents   = "AG_EVENTS"
+	ProgramExec  = "ev_exec"
+	MapEvents    = "AG_EVENTS"
+	MapEvMetrics = "AG_EV_METRICS"
+)
+
+// AG_EV_METRICS per-CPU counter indices; mirror bpf/ariguard-ev.
+const (
+	MetricEvents  uint32 = 0
+	MetricDropped uint32 = 1
 )
 
 // Mirrors bpf/ariguard-common/src/events.rs.
@@ -35,6 +42,9 @@ type ExecEvent struct {
 	ArgvLen       uint32
 	Comm          [16]byte
 	Argv          [ExecArgvLen]byte
+	Seq           uint64
+	CPU           uint32
+	_             uint32
 }
 
 // Exec is one decoded exec event as written to the JSON stream.
@@ -52,6 +62,8 @@ type Exec struct {
 	Argv            []string `json:"argv"`
 	ArgvTruncated   bool     `json:"argv_truncated,omitempty"`
 	ArgvUnreadable  bool     `json:"argv_unreadable,omitempty"`
+	Seq             uint64   `json:"-"`
+	CPU             uint32   `json:"-"`
 }
 
 // DecodeExec parses one AG_EVENTS sample.
@@ -78,6 +90,8 @@ func DecodeExec(raw []byte) (Exec, error) {
 		UID:             r.UID,
 		GID:             r.GID,
 		Comm:            string(bytes.TrimRight(r.Comm[:], "\x00")),
+		Seq:             r.Seq,
+		CPU:             r.CPU,
 		Argv:            splitArgv(r.Argv[:n]),
 		ArgvTruncated:   r.Flags&ExecArgvTruncated != 0,
 		ArgvUnreadable:  r.Flags&ExecArgvUnreadable != 0,

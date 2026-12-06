@@ -22,7 +22,7 @@ export type Page = 'overview' | 'workloads' | 'events' | 'incidents' | 'triage' 
 
 export interface Point { t: number; v: number }
 export interface Overview {
-  kpis: { workloads: number; events_per_sec: number; kills: number; kills_total: number; audit_dropped: number; rules: number; agents: number }
+  kpis: { workloads: number; events_per_sec: number; kills: number; kills_total: number; audit_dropped: number; events_lost: number; rules: number; agents: number }
   events_series: Point[]
   kills_series: Point[]
   state_breakdown: Record<string, number>
@@ -34,7 +34,7 @@ export interface Rule {
   states?: string[]; events?: string[]; terminal_from?: number
   transitions?: { from: string; event: string; to: string; action: string; syscalls?: string[] }[]
 }
-export interface NodeInfo { node: string; kernel: string; hooks_attached: number; hooks_total: number; status: string; events_per_sec: number }
+export interface NodeInfo { node: string; kernel: string; hooks_attached: number; hooks_total: number; status: string; events_per_sec: number; events_lost: number }
 export interface TraceStat { kind: string; label: string; count: number }
 export interface Settings { enforce: boolean; metrics_addr: string; bundle: { rules: unknown }; audit_ring_bytes: number; kernel: string }
 export interface Incident { pod: string; namespace: string; node: string; owner?: string; app?: string; rule: string; started_ts_ns: number; ended_ts_ns: number; max_state: string; outcome: string; steps: number; quarantined?: boolean }
