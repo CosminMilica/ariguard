@@ -17,6 +17,8 @@ env:
   RUFF_VERSION: "0.17.3"
   PIP_AUDIT_VERSION: "2.10.1"
   ROBOT_VERSION: "7.5.1"
+  CFN_LINT_VERSION: "1.61.0"
+  TOFU_VERSION: "1.12.6"
   GOLANGCI_LINT_VERSION: "v2.15.0"
   BUF_VERSION: "1.75.0"
   CARGO_DENY_VERSION: "0.20.2"
@@ -128,6 +130,22 @@ jobs:
           install_only: true
       - name: Install on a cluster with PSA baseline as the default
         run: make ci-helm-install
+
+  lab:
+    name: Lab safety
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: ./.github/actions/setup
+        with:
+          python: "true"
+          pip-packages: pytest cfn-lint==${{ env.CFN_LINT_VERSION }}
+      - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+        with:
+          tofu_version: ${{ env.TOFU_VERSION }}
+          tofu_wrapper: false
+      - run: make ci-lab
 
   security:
     name: Security
@@ -289,7 +307,7 @@ jobs:
   ci:
     name: CI
     if: always()
-    needs: [lint, unit, contract, console, compiler, helm, helm-install, security, bpf, kernel, rulegen, e2e]
+    needs: [lint, unit, contract, console, compiler, helm, helm-install, lab, security, bpf, kernel, rulegen, e2e]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -313,7 +331,7 @@ jobs:
             echo "|---|---|---|"
             for row in "G0:lint:Lint" "G1:unit:Unit tests" "G2:contract:Contracts" "G3:bpf:Build BPF" \
                        "G4:kernel:Kernel matrix" "G5:e2e:End-to-end" "G6:security:Security" "G7:console:Console" \
-                       "G8:helm:Helm" "G8:helm-install:Helm install (kind)" "G9:compiler:Compiler" "G10:rulegen:Rule-gen gate"; do
+                       "G8:helm:Helm" "G8:helm-install:Helm install (kind)" "G9:compiler:Compiler" "G10:rulegen:Rule-gen gate" "G11:lab:Lab safety"; do
               IFS=: read -r gate id label <<<"$row"
               result="$(jq -r --arg id "$id" '.[$id].result' <<<"$RESULTS")"
               case "$result" in

@@ -1,6 +1,7 @@
 .PHONY: image kind-load help dev-up kubeconfig dev-down build build-bpf build-agent build-go build-compiler proto golden deploy load-policy demo-escape test fmt clean \
 	cover ci ci-hygiene ci-unit ci-scenarios ci-contract ci-bpf ci-kernel ci-kernel-host compile-gen ci-rulegen ci-rulegen-host ci-e2e ci-security \
-	ci-helm ci-helm-install ci-version chart-package verifier-baseline verifier-baseline-ci
+	ci-helm ci-helm-install ci-version chart-package verifier-baseline verifier-baseline-ci \
+	ci-lab scenarios lab-vm-up lab-vm-down lab-up lab-down
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}'
@@ -258,6 +259,32 @@ ci-helm-install: build-bpf build-agent golden ## G8: install the chart on kind w
 	docker build --platform $(IMAGE_PLATFORM) -t ariguard-console-backend:$(HELM_KIND_TAG) console/backend
 	docker build --platform $(IMAGE_PLATFORM) -t ariguard-console-frontend:$(HELM_KIND_TAG) console/frontend
 	TAG=$(HELM_KIND_TAG) testdata/scripts/helm-kind-install.sh
+
+ci-lab: ## G11: lab safety: reaper tests, CloudFormation lint, OpenTofu validate, shellcheck
+	$(PYTHON) -m pytest -q deploy/lab/aws/reaper
+	cfn-lint deploy/lab/aws/lab-vpc.yaml
+	tofu fmt -check -recursive deploy/lab/aws/baseline
+	tofu -chdir=deploy/lab/aws/baseline init -backend=false -input=false
+	tofu -chdir=deploy/lab/aws/baseline validate
+	shellcheck deploy/lab/aws/lab.sh deploy/lima/lab-vm.sh
+
+scenarios: ## Run the Robot scenarios; a tier this machine does not satisfy is refused (docs/lab-safety.md)
+	$(PYTHON) -m robot --pythonpath tests/scenarios/lib --outputdir bin/scenarios \
+		--prerunmodifier tests/scenarios/quarantine.py --prerunmodifier tests/scenarios/safety.py \
+		--skiponfailure quarantined tests/scenarios
+
+TTL ?= 4h
+lab-vm-up: ## Create a throwaway lab VM for safety:vm-ephemeral scenarios (prints its name)
+	deploy/lima/lab-vm.sh up
+
+lab-vm-down: ## Delete a lab VM: make lab-vm-down NAME=ariguard-lab-...
+	deploy/lima/lab-vm.sh down $(NAME)
+
+lab-up: ## Create a cloud lab run the reaper deletes after TTL: make lab-up TTL=30m
+	deploy/lab/aws/lab.sh up $(TTL)
+
+lab-down: ## Delete a cloud lab run: make lab-down STACK=ariguard-lab-...
+	deploy/lab/aws/lab.sh down $(STACK)
 
 ci-compiler: ## G9: compiler tests + Sigma rules compile into a bundle that loads within the kernel limits
 	cd compiler && $(PYTHON) -m pytest

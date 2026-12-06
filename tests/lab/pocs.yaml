@@ -1,0 +1,9 @@
+# Proof-of-concept code for safety:vm-ephemeral and safety:cloud-lab scenarios (docs/lab-safety.md).
+# Each entry is pinned and neutered; tests/meta/test_lab_safety.py enforces the fields.
+#
+# - name: pwnkit                                  # image lab.local/pwnkit
+#   repo: https://github.com/<owner>/<repo>
+#   commit: <40-hex commit>
+#   sha256: <sha256 of the source archive at that commit>
+#   patch: tests/lab/patches/pwnkit.patch         # replaces the payload with the marker write
+pocs: []

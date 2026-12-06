@@ -1,0 +1,204 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  AriGuard lab run (T.3, docs/lab-safety.md). Private subnet only, no IGW or NAT; the only way out
+  is the allowlist proxy in the egress VPC. Tag the stack ariguard-lab=true and ttl-expires; the
+  reaper deletes it after its TTL.
+
+Parameters:
+  LabCidr:
+    Type: String
+    Default: 10.77.0.0/24
+    AllowedPattern: ^10\.77\.\d{1,3}\.0/24$
+    Description: A free /24 of the baseline lab_cidr_range.
+  EgressVpcId:
+    Type: AWS::EC2::VPC::Id
+  EgressRouteTableId:
+    Type: String
+  EgressCidr:
+    Type: String
+  ProxyIp:
+    Type: String
+  S3PrefixListId:
+    Type: String
+  NodeProfile:
+    Type: String
+  DecoyProfile:
+    Type: String
+  NodeType:
+    Type: String
+    Default: t4g.large
+  ImageId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/canonical/ubuntu/server/24.04/stable/current/arm64/hvm/ebs-gp3/ami-id
+
+Resources:
+  Vpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: !Ref LabCidr
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+      Tags: [{ Key: Name, Value: !Ref AWS::StackName }]
+
+  Subnet:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: !Ref LabCidr
+      AvailabilityZone: !Select [0, !GetAZs ""]
+
+  RouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+
+  SubnetRoutes:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref Subnet
+      RouteTableId: !Ref RouteTable
+
+  Peering:
+    Type: AWS::EC2::VPCPeeringConnection
+    Properties:
+      VpcId: !Ref Vpc
+      PeerVpcId: !Ref EgressVpcId
+
+  ToProxy:
+    Type: AWS::EC2::Route
+    Properties:
+      RouteTableId: !Ref RouteTable
+      DestinationCidrBlock: !Ref EgressCidr
+      VpcPeeringConnectionId: !Ref Peering
+
+  FromProxy:
+    Type: AWS::EC2::Route
+    Properties:
+      RouteTableId: !Ref EgressRouteTableId
+      DestinationCidrBlock: !Ref LabCidr
+      VpcPeeringConnectionId: !Ref Peering
+
+  S3Endpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcId: !Ref Vpc
+      ServiceName: !Sub com.amazonaws.${AWS::Region}.s3
+      VpcEndpointType: Gateway
+      RouteTableIds: [!Ref RouteTable]
+
+  EndpointSg:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: SSM endpoints, HTTPS from the lab subnet
+      VpcId: !Ref Vpc
+      SecurityGroupIngress:
+        - { IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: !Ref LabCidr }
+      SecurityGroupEgress:
+        - { IpProtocol: "-1", CidrIp: 127.0.0.1/32 }
+
+  SsmEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcId: !Ref Vpc
+      ServiceName: !Sub com.amazonaws.${AWS::Region}.ssm
+      VpcEndpointType: Interface
+      PrivateDnsEnabled: true
+      SubnetIds: [!Ref Subnet]
+      SecurityGroupIds: [!Ref EndpointSg]
+
+  SsmMessagesEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcId: !Ref Vpc
+      ServiceName: !Sub com.amazonaws.${AWS::Region}.ssmmessages
+      VpcEndpointType: Interface
+      PrivateDnsEnabled: true
+      SubnetIds: [!Ref Subnet]
+      SecurityGroupIds: [!Ref EndpointSg]
+
+  Ec2MessagesEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcId: !Ref Vpc
+      ServiceName: !Sub com.amazonaws.${AWS::Region}.ec2messages
+      VpcEndpointType: Interface
+      PrivateDnsEnabled: true
+      SubnetIds: [!Ref Subnet]
+      SecurityGroupIds: [!Ref EndpointSg]
+
+  NodeSg:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Lab node; out only to the proxy, the endpoints, S3 and the sink
+      VpcId: !Ref Vpc
+      SecurityGroupEgress:
+        - { IpProtocol: tcp, FromPort: 3128, ToPort: 3128, CidrIp: !Sub "${ProxyIp}/32" }
+        - { IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: !Ref LabCidr }
+        - { IpProtocol: tcp, FromPort: 443, ToPort: 443, DestinationPrefixListId: !Ref S3PrefixListId }
+        - { IpProtocol: "-1", CidrIp: !Ref LabCidr }
+
+  SinkSg:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Lab sink; reachable from the lab subnet only, no way out
+      VpcId: !Ref Vpc
+      SecurityGroupIngress:
+        - { IpProtocol: "-1", CidrIp: !Ref LabCidr }
+      SecurityGroupEgress:
+        - { IpProtocol: "-1", CidrIp: !Ref LabCidr }
+
+  # The node runs the agent, kind and the scenarios. Pods cannot reach its IMDS (hop limit 1).
+  NodeTemplate:
+    Type: AWS::EC2::LaunchTemplate
+    Properties:
+      LaunchTemplateData:
+        ImageId: !Ref ImageId
+        InstanceType: !Ref NodeType
+        IamInstanceProfile: { Name: !Ref NodeProfile }
+        InstanceMarketOptions: { MarketType: spot }
+        MetadataOptions: { HttpTokens: required, HttpPutResponseHopLimit: 1, InstanceMetadataTags: enabled }
+        BlockDeviceMappings:
+          - DeviceName: /dev/sda1
+            Ebs: { VolumeSize: 40, VolumeType: gp3, DeleteOnTermination: true }
+        UserData:
+          Fn::Base64: !Sub |
+            #!/bin/bash
+            cat >>/etc/environment <<EOT
+            http_proxy=http://${ProxyIp}:3128
+            https_proxy=http://${ProxyIp}:3128
+            no_proxy=localhost,127.0.0.1,169.254.169.254,10.0.0.0/8,.amazonaws.com
+            EOT
+
+  Node:
+    Type: AWS::EC2::Instance
+    Properties:
+      LaunchTemplate: { LaunchTemplateId: !Ref NodeTemplate, Version: !GetAtt NodeTemplate.LatestVersionNumber }
+      SubnetId: !Ref Subnet
+      SecurityGroupIds: [!Ref NodeSg]
+      Tags: [{ Key: Name, Value: !Sub "${AWS::StackName}-node" }]
+
+  # C2/exfil sink and IMDS victim: its credentials are the deny-all decoy, reachable from pods
+  # (hop limit 2) so an IMDS theft scenario steals something worthless.
+  SinkTemplate:
+    Type: AWS::EC2::LaunchTemplate
+    Properties:
+      LaunchTemplateData:
+        ImageId: !Ref ImageId
+        InstanceType: t4g.small
+        IamInstanceProfile: { Name: !Ref DecoyProfile }
+        InstanceMarketOptions: { MarketType: spot }
+        MetadataOptions: { HttpTokens: required, HttpPutResponseHopLimit: 2, InstanceMetadataTags: enabled }
+
+  Sink:
+    Type: AWS::EC2::Instance
+    Properties:
+      LaunchTemplate: { LaunchTemplateId: !Ref SinkTemplate, Version: !GetAtt SinkTemplate.LatestVersionNumber }
+      SubnetId: !Ref Subnet
+      SecurityGroupIds: [!Ref SinkSg]
+      Tags: [{ Key: Name, Value: !Sub "${AWS::StackName}-sink" }]
+
+Outputs:
+  NodeId:
+    Value: !Ref Node
+  SinkIp:
+    Value: !GetAtt Sink.PrivateIp
