@@ -161,8 +161,9 @@ prevention product keeps working at every step.
 1. Close the security-review items that become critical once agents take remote commands:
    agent ↔ console plain HTTP, unsigned mode/mutes, single shared token, empty Helm token default,
    release tag `:vX.Y.Z` vs chart `:X.Y.Z`.
-2. Measure the real 5.15 verifier headroom (`processed N insns` per `sw_*`) and settle the
-   `security/m2-advance-subprogram` question with numbers. Telemetry must not compete for that budget.
+2. Measure the real 5.15 verifier headroom (`processed N insns` per `sw_*`) and settle M2 with
+   numbers (done: E0.1 gate, E0.2 in `docs/spikes/e0.2-advance-subprogram.md`). Telemetry must not
+   compete for that budget.
 3. Record the decisions in §5 (short table in this file).
 4. Write `proto/ariguard/events/v1/events.proto`: `ProcessExec`, `ProcessExit`, `FileActivity`,
    `NetworkActivity`, `CredChange`, `ModuleLoad`, plus a common header
@@ -324,7 +325,7 @@ v2 order (each an independent PR from `main`):
 
 v1 steps, kept for reference:
 
-1. Rebase off `main`; leave `security/m2-advance-subprogram` until the verifier numbers exist.
+1. Rebase off `main`; settle M2 with verifier numbers (done in E0.2).
 2. **Spike `ev_exec`:** one `tp_btf/sched_process_exec` program → `AG_EVENTS` → agent prints JSON
    lines. Load it on 5.15 and 6.6 with vimto (`make ci-kernel`), measure with `ariguard-bench`.
    This proves the separate-budget pattern and the ABI before anything else.
