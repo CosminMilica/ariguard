@@ -54,7 +54,7 @@ Note: AGT-2.1/2.2/2.3 code complete (podsync, metrics, `--enforce`, `--metrics-a
 ## Phase 3 — Fleet
 | ID | Task | Depends | Done when |
 |---|---|---|---|
-| `[ ]` AGT-3.1 | gRPC client: receive `PushPolicy`, stream audit upstream | PROTO-3.1, CP-3.4 | policies arrive from control plane |
+| `[ ]` AGT-3.1 | gRPC client: receive `ConfigUpdate` over `FleetService.Connect`, stream `EventBatch` upstream | PROTO-3.1, CP-3.4 | policies arrive from control plane |
 
 ## Phase 4 — Evaluation support
 | ID | Task | Depends | Done when |

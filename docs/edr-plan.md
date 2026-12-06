@@ -168,7 +168,9 @@ prevention product keeps working at every step.
 4. Write `proto/ariguard/events/v1/events.proto`: `ProcessExec`, `ProcessExit`, `FileActivity`,
    `NetworkActivity`, `CredChange`, `ModuleLoad`, plus a common header
    (host id, boot id, ts, pid/tgid, ppid, uid/euid, cgroup id, container/pod or systemd unit).
-   Map field names to OCSF classes.
+   Map field names to OCSF classes. (done in E0.5: module load is `KernelActivity`, the host id
+   comes from the client certificate instead of the header; plus `proto/ariguard/fleet/v1/fleet.proto`;
+   `proto/statewall` removed)
 
 5. Close the eBPF monitoring pitfalls in today's FSM (§4.1, S.1–S.4) before telemetry builds on
    the same hooks.

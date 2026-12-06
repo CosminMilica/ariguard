@@ -1,0 +1,181 @@
+syntax = "proto3";
+
+package ariguard.fleet.v1;
+
+import "ariguard/events/v1/events.proto";
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/CosminMilica/ariguard/pkg/proto/ariguard/fleet/v1;fleetv1";
+
+// FleetService is the agent's control channel. Enroll is the only call without a client
+// certificate; every other call is mTLS and the agent identity comes from the certificate.
+service FleetService {
+  // Exchanges a one-time install token and a CSR for a short-lived client certificate.
+  rpc Enroll(EnrollRequest) returns (EnrollResponse);
+  // Issues a new certificate for a new key before the current one expires.
+  rpc Renew(RenewRequest) returns (RenewResponse);
+  // Long-lived stream: hello, heartbeats and command results up; config and commands down.
+  rpc Connect(stream ConnectRequest) returns (stream ConnectResponse);
+}
+
+message EnrollRequest {
+  string install_token = 1;
+  // PKCS#10, DER.
+  bytes csr = 2;
+  string hostname = 3;
+  // /etc/machine-id.
+  string machine_id = 4;
+}
+
+message EnrollResponse {
+  // Leaf first, DER.
+  repeated bytes certificate_chain = 1;
+  // SPIFFE-compatible id in the certificate URI SAN (D8).
+  string agent_id = 2;
+}
+
+message RenewRequest {
+  bytes csr = 1;
+}
+
+message RenewResponse {
+  repeated bytes certificate_chain = 1;
+}
+
+message ConnectRequest {
+  oneof msg {
+    Hello hello = 1;
+    Heartbeat heartbeat = 2;
+    ConfigAck config_ack = 3;
+    CommandResult command_result = 4;
+  }
+}
+
+message ConnectResponse {
+  oneof msg {
+    ConfigUpdate config_update = 1;
+    SignedCommand command = 2;
+  }
+}
+
+enum CoverageLevel {
+  COVERAGE_LEVEL_UNSPECIFIED = 0;
+  COVERAGE_LEVEL_FULL = 1;
+  COVERAGE_LEVEL_STANDARD = 2;
+  COVERAGE_LEVEL_BASIC = 3;
+  COVERAGE_LEVEL_UNSUPPORTED = 4;
+}
+
+// First message on every Connect stream.
+message Hello {
+  string agent_version = 1;
+  string kernel_release = 2;
+  string arch = 3;
+  bytes boot_id = 4;
+  // From kernel feature probing (D9).
+  CoverageLevel coverage = 5;
+  repeated string programs = 6;
+  // Last ConfigUpdate the agent applied; the server resends anything newer.
+  uint64 config_version = 7;
+}
+
+message Heartbeat {
+  google.protobuf.Timestamp time = 1;
+  ariguard.events.v1.AgentHealth health = 2;
+  // Boot time of the last event sent to ingest.
+  uint64 last_event_ts_boot_ns = 3;
+}
+
+// Policy and settings, versioned per agent group; rollout rings pick who gets which version.
+message ConfigUpdate {
+  uint64 version = 1;
+  // Compiled policy bundle with its signature (pkg/fsm/sign.go).
+  bytes policy_bundle = 2;
+  bytes policy_signature = 3;
+  map<string, string> settings = 4;
+}
+
+message ConfigAck {
+  uint64 version = 1;
+  bool applied = 2;
+  string error = 3;
+}
+
+// The signature covers the serialized Command bytes as sent, so no canonical encoding is needed.
+message SignedCommand {
+  // Serialized Command.
+  bytes command = 1;
+  bytes signature = 2;
+  string key_id = 3;
+}
+
+message Command {
+  string id = 1;
+  // The agent the command was issued for; the agent rejects any other.
+  string agent_id = 2;
+  // Single-use; the agent rejects a nonce it has seen.
+  bytes nonce = 3;
+  google.protobuf.Timestamp issued_at = 4;
+  google.protobuf.Timestamp expires_at = 5;
+  oneof action {
+    Isolate isolate = 10;
+    Unisolate unisolate = 11;
+    KillProcess kill_process = 12;
+    QuarantineFile quarantine_file = 13;
+    RestoreFile restore_file = 14;
+    Collect collect = 15;
+  }
+}
+
+// Blocks all traffic except to the backend and DNS (nftables table ariguard).
+message Isolate {}
+
+message Unisolate {}
+
+message KillProcess {
+  // events.v1 Header.process_key; a pid alone may have been reused.
+  bytes process_key = 1;
+  bool tree = 2;
+}
+
+message QuarantineFile {
+  string path = 1;
+  // The file is moved only if its hash still matches.
+  bytes sha256 = 2;
+}
+
+message RestoreFile {
+  string quarantine_id = 1;
+}
+
+enum CollectKind {
+  COLLECT_KIND_UNSPECIFIED = 0;
+  COLLECT_KIND_FILE = 1;
+  COLLECT_KIND_PROCESSES = 2;
+  COLLECT_KIND_SOCKETS = 3;
+  COLLECT_KIND_MODULES = 4;
+}
+
+message Collect {
+  CollectKind kind = 1;
+  // COLLECT_KIND_FILE only.
+  string path = 2;
+}
+
+enum CommandStatus {
+  COMMAND_STATUS_UNSPECIFIED = 0;
+  COMMAND_STATUS_DONE = 1;
+  COMMAND_STATUS_FAILED = 2;
+  // Bad signature, wrong agent, expired or replayed nonce.
+  COMMAND_STATUS_REJECTED = 3;
+}
+
+message CommandResult {
+  string id = 1;
+  CommandStatus status = 2;
+  string error = 3;
+  // RestoreFile handle for QuarantineFile.
+  string quarantine_id = 4;
+  // Collect output.
+  bytes data = 5;
+}

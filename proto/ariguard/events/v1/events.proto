@@ -1,0 +1,284 @@
+syntax = "proto3";
+
+package ariguard.events.v1;
+
+option go_package = "github.com/CosminMilica/ariguard/pkg/proto/ariguard/events/v1;eventsv1";
+
+// EventBatch is what an agent sends to ingest. The host, agent and tenant come from the client
+// certificate, never from the batch.
+message EventBatch {
+  // /proc/sys/kernel/random/boot_id, 16 bytes.
+  bytes boot_id = 1;
+  // Wall clock minus boot time (CLOCK_REALTIME - CLOCK_BOOTTIME): wall time = ts_boot_ns + offset.
+  int64 boot_wall_offset_ns = 2;
+  string agent_version = 3;
+  repeated Event events = 4;
+}
+
+message Event {
+  Header header = 1;
+  oneof payload {
+    ProcessExec process_exec = 10;
+    ProcessFork process_fork = 11;
+    ProcessExit process_exit = 12;
+    FileActivity file_activity = 13;
+    NetworkActivity network_activity = 14;
+    CredChange cred_change = 15;
+    KernelActivity kernel_activity = 16;
+    FsmAudit fsm_audit = 17;
+    FileHash file_hash = 18;
+    WorkloadInfo workload_info = 19;
+    AgentHealth agent_health = 20;
+    EventsLost events_lost = 21;
+  }
+}
+
+// Kernel ring buffer a record came through; seq and cpu are numbered per ring.
+enum Ring {
+  RING_UNSPECIFIED = 0;
+  RING_AUDIT = 1; // AG_AUDIT
+  RING_PRIORITY = 2; // AG_AUDIT_PRIO
+  RING_EVENTS = 3; // AG_EVENTS (metrics label "exec")
+}
+
+// Header is the subject process of an event. Records produced by the agent itself (WorkloadInfo,
+// AgentHealth, EventsLost) leave the process fields empty.
+message Header {
+  // Boot time (CLOCK_BOOTTIME) in ns.
+  uint64 ts_boot_ns = 1;
+  // First 16 bytes of SHA-256(boot_id || tgid u32 LE || start_boottime u64 LE) (D12); unlike a
+  // pid it is never reused.
+  bytes process_key = 2;
+  bytes parent_key = 3;
+  uint32 pid = 4;
+  uint32 tgid = 5;
+  uint32 ppid = 6;
+  uint32 uid = 7;
+  uint32 euid = 8;
+  uint32 gid = 9;
+  uint64 cgroup_id = 10;
+  string comm = 11;
+  // Kernel records carry their per-CPU sequence number so ingest sees gaps end to end (S.3).
+  Ring ring = 12;
+  uint32 cpu = 13;
+  uint64 seq = 14;
+}
+
+// Identifies an executable or file by inode, as the hash cache does.
+message FileId {
+  uint64 dev = 1;
+  uint64 inode = 2;
+  int64 mtime_ns = 3;
+}
+
+// OCSF 1007 Process Activity, activity Launch.
+message ProcessExec {
+  uint64 start_boottime_ns = 1;
+  string filename = 2;
+  repeated string argv = 3;
+  bool argv_truncated = 4;
+  // mm or the argv range could not be read; argv is empty.
+  bool argv_unreadable = 5;
+  FileId exe = 6;
+}
+
+// OCSF 1007 Process Activity, activity Launch. The header is the new process; parent_key is the
+// process that forked it.
+message ProcessFork {
+  uint64 start_boottime_ns = 1;
+}
+
+// OCSF 1007 Process Activity, activity Terminate.
+message ProcessExit {
+  int32 exit_code = 1;
+  uint32 signal = 2;
+}
+
+enum FileOp {
+  FILE_OP_UNSPECIFIED = 0;
+  FILE_OP_OPEN = 1; // OCSF activity 14
+  FILE_OP_CREATE = 2; // OCSF activity 1
+  FILE_OP_DELETE = 3; // OCSF activity 4
+  FILE_OP_RENAME = 4; // OCSF activity 5
+  FILE_OP_SET_ATTRIBUTES = 5; // OCSF activity 6 (chmod, chown)
+}
+
+// OCSF 1001 File System Activity.
+message FileActivity {
+  FileOp op = 1;
+  string path = 2;
+  // Rename target.
+  string new_path = 3;
+  bool path_truncated = 4;
+  bool path_unreadable = 5;
+  // open(2) flags, chmod mode.
+  uint32 flags = 6;
+  uint32 mode = 7;
+  FileId file = 8;
+}
+
+enum NetworkOp {
+  NETWORK_OP_UNSPECIFIED = 0;
+  NETWORK_OP_CONNECT = 1; // OCSF activity 1 Open
+  NETWORK_OP_ACCEPT = 2; // OCSF activity 1 Open
+  NETWORK_OP_LISTEN = 3; // OCSF activity 7
+}
+
+enum AddressFamily {
+  ADDRESS_FAMILY_UNSPECIFIED = 0;
+  ADDRESS_FAMILY_INET = 1;
+  ADDRESS_FAMILY_INET6 = 2;
+  ADDRESS_FAMILY_UNIX = 3;
+}
+
+// OCSF 4001 Network Activity.
+message NetworkActivity {
+  NetworkOp op = 1;
+  AddressFamily family = 2;
+  // IPPROTO_*.
+  uint32 protocol = 3;
+  // 4 or 16 bytes.
+  bytes local_ip = 4;
+  uint32 local_port = 5;
+  bytes remote_ip = 6;
+  uint32 remote_port = 7;
+  string unix_path = 8;
+  bool addr_unreadable = 9;
+}
+
+// OCSF 1007 Process Activity, activity Set User ID (commit_creds).
+message CredChange {
+  uint32 old_uid = 1;
+  uint32 new_uid = 2;
+  uint32 old_euid = 3;
+  uint32 new_euid = 4;
+  uint32 old_gid = 5;
+  uint32 new_gid = 6;
+  uint64 old_cap_effective = 7;
+  uint64 new_cap_effective = 8;
+}
+
+enum KernelOp {
+  KERNEL_OP_UNSPECIFIED = 0;
+  KERNEL_OP_MODULE_LOAD = 1; // OCSF 1002 Kernel Extension Activity, Load
+  KERNEL_OP_MODULE_UNLOAD = 2; // OCSF 1002 Kernel Extension Activity, Unload
+  KERNEL_OP_BPF_PROG_LOAD = 3; // OCSF 1003 Kernel Activity, Create
+}
+
+// OCSF 1002 Kernel Extension Activity or 1003 Kernel Activity, by op.
+message KernelActivity {
+  KernelOp op = 1;
+  // Module or BPF program name.
+  string name = 2;
+  // finit_module file.
+  string path = 3;
+  uint32 bpf_prog_type = 4;
+}
+
+enum FsmAction {
+  FSM_ACTION_UNSPECIFIED = 0;
+  FSM_ACTION_OBSERVE = 1;
+  FSM_ACTION_THROTTLE = 2;
+  FSM_ACTION_DENY = 3;
+  FSM_ACTION_KILL = 4;
+  // The pointer argument differed between sys_enter and the LSM hook (S.2); not a transition.
+  FSM_ACTION_TOCTOU_MISMATCH = 5;
+}
+
+// OCSF 2004 Detection Finding: an in-kernel FSM transition (AG_AUDIT / AG_AUDIT_PRIO).
+message FsmAudit {
+  string hook = 1;
+  string rule = 2;
+  string event = 3;
+  string from_state = 4;
+  string to_state = 5;
+  FsmAction action = 6;
+  // The action was carried out (enforce mode), not only recorded.
+  bool enforced = 7;
+  // The path or sockaddr could not be read (S.1); event, from_state and to_state are empty.
+  bool unreadable = 8;
+  string path = 9;
+  repeated string argv = 10;
+  bytes dst_ip = 11;
+  uint32 dst_port = 12;
+  string dst_pod = 13;
+  string dst_namespace = 14;
+}
+
+// SHA-256 of a file, sent once per FileId; events reference the file by FileId.
+message FileHash {
+  FileId file = 1;
+  string path = 2;
+  bytes sha256 = 3;
+  uint64 size = 4;
+}
+
+// What a cgroup belongs to, sent when the agent first sees it or it changes.
+message WorkloadInfo {
+  uint64 cgroup_id = 1;
+  string container_id = 2;
+  string namespace = 3;
+  string pod = 4;
+  string container = 5;
+  string image = 6;
+  string image_id = 7;
+  // Controlling workload, e.g. "Deployment/frontend".
+  string owner = 8;
+  string app = 9;
+  string node = 10;
+  // Hosts and VMs without Kubernetes.
+  string systemd_unit = 11;
+}
+
+message RingHealth {
+  Ring ring = 1;
+  // Reservations that failed because the ring was full (kernel counter).
+  uint64 dropped = 2;
+  // Records missing from the per-CPU sequences, as seen by the agent.
+  uint64 lost = 3;
+}
+
+message FsmStateHealth {
+  uint32 capacity = 1;
+  bool full = 2;
+  // Live AG_STATE entries by rule scope.
+  map<string, uint64> entries = 3;
+  // Entries removed by the sweeper, by reason (exited, expired).
+  map<string, uint64> swept = 4;
+}
+
+enum RecheckLevel {
+  RECHECK_LEVEL_UNSPECIFIED = 0;
+  RECHECK_LEVEL_KERNEL = 1; // pointer predicates re-checked on the kernel's copy
+  RECHECK_LEVEL_PARTIAL = 2;
+  RECHECK_LEVEL_USER = 3; // read from user memory at sys_enter only
+}
+
+message HookRecheck {
+  string hook = 1;
+  RecheckLevel level = 2;
+}
+
+// Agent self-report: counters are totals since the agent started.
+message AgentHealth {
+  repeated RingHealth rings = 1;
+  FsmStateHealth fsm_state = 2;
+  repeated HookRecheck recheck = 3;
+  uint64 matched_events = 4;
+  uint64 kills = 5;
+  uint64 denies = 6;
+  uint64 read_failures = 7;
+  uint64 toctou_mismatches = 8;
+  uint32 programs_attached = 9;
+}
+
+// A run of records missing from one CPU's sequence (S.3). The header's ts_boot_ns is the first
+// record after the gap.
+message EventsLost {
+  Ring ring = 1;
+  uint32 cpu = 2;
+  uint64 first_seq = 3;
+  uint64 lost = 4;
+  // Last record before the gap; 0 when the gap starts the sequence.
+  uint64 after_ts_ns = 5;
+}

@@ -4,10 +4,9 @@ modules:
 lint:
   use:
     - STANDARD
-  # Until PROTO-3.1 finalizes the service and message names.
-  except:
-    - SERVICE_SUFFIX
-    - RPC_RESPONSE_STANDARD_NAME
 breaking:
   use:
     - FILE
+  # One-time exception for removing proto/statewall (E0.5); drop with the next proto change.
+  ignore:
+    - statewall

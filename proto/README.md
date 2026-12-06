@@ -1,33 +1,22 @@
-# proto — gRPC contract (agent ↔ control-plane)
+# proto
 
-Source: [statewall/v1/statewall.proto](statewall/v1/statewall.proto).
-Generated Go lands in `pkg/proto/statewallv1` (per the `go_package` option).
-
-## Generate
-
-```sh
-make proto      # runs `buf generate proto` from the repo root
+```
+proto/
+├── buf.yaml                       lint (STANDARD) + breaking (FILE) rules
+└── ariguard/
+    ├── events/v1/events.proto     agent → ingest: EventBatch, OCSF class noted per message
+    └── fleet/v1/fleet.proto       FleetService: Enroll, Renew, Connect (config + signed commands)
+buf.gen.yaml                       repo root; protoc-gen-go(-grpc) run via `go tool` (pinned in go.mod)
+pkg/proto/ariguard/{events,fleet}/v1/   generated Go, committed
 ```
 
-## Prerequisites (one-time, not installed globally by this repo)
+| Command | What |
+|---|---|
+| `make proto` | regenerate `pkg/proto` (needs `buf` and Go) |
+| `make ci-hygiene` | `buf lint proto` |
+| `make ci-contract` | `pkg/proto` matches the `.proto` files; `buf breaking` against `origin/main` |
 
-```sh
-# buf CLI
-brew install bufbuild/buf/buf          # or: go install github.com/bufbuild/buf/cmd/buf@latest
+Versioning: a `v1` package only grows. Never renumber or retype a field; a removed field or
+value becomes `reserved`. An incompatible change is a new `v2` package next to `v1`.
 
-# protoc plugins (installed into $(go env GOPATH)/bin — keep it on PATH)
-go install google.golang.org/protobuf/cmd/protoc-gen-go@latest
-go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@latest
-```
-
-After the first generation, pull in the runtime deps:
-
-```sh
-go mod tidy     # adds google.golang.org/protobuf and google.golang.org/grpc
-```
-
-## Layout
-
-- `buf.yaml` (here) — module config: lint + breaking-change rules.
-- `buf.gen.yaml` (repo root) — plugins and output; `module=` strips the Go module
-  prefix so files land at `pkg/proto/statewallv1/`.
+`agent/internal/schema` fails when a field the sensor produces has no field in `events.v1`.

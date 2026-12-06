@@ -45,7 +45,7 @@ build-go: ## Build the Go agent + control-plane
 build-compiler: ## Install the Python rule compiler (editable)
 	cd compiler && pip install -e .
 
-proto: ## Generate Go + gRPC from proto/ (needs: buf, protoc-gen-go, protoc-gen-go-grpc — see proto/README.md)
+proto: ## Generate Go + gRPC from proto/ into pkg/proto (needs buf; the plugins run via go tool)
 	buf generate proto
 
 golden: ## Regenerate the cross-language golden transition table
@@ -135,7 +135,8 @@ COVER_EXCLUDE := agent/cmd/ariguard-agent agent/cmd/ariguard-bench agent/interna
 	agent/internal/audit/ringbuf agent/internal/policy/kmap \
 	agent/internal/metrics/metricmap agent/internal/podsync/podmap \
 	agent/internal/learn/learnring agent/internal/telemetry/sensor \
-	agent/internal/fsmgc/statemap control-plane/cmd/ariguard-ctl
+	agent/internal/fsmgc/statemap control-plane/cmd/ariguard-ctl \
+	pkg/proto/ariguard/events/v1 pkg/proto/ariguard/fleet/v1
 COVER_DIR := bin/cover
 
 cover: ## Per-package coverage gate: Go + Python >= $(COVER_MIN)%
@@ -165,6 +166,9 @@ ci-scenarios: ## Robot scenarios: dry run (syntax, keywords, arguments; nothing 
 ci-contract: golden ## G2: generated artifacts fresh, contracts unbroken
 	git diff --exit-code -- testdata/golden
 	go mod tidy -diff
+	buf generate proto
+	git diff --exit-code -- pkg/proto
+	@test -z "$$(git ls-files --others --exclude-standard -- pkg/proto)" || { echo "pkg/proto has untracked generated files"; exit 1; }
 	buf breaking proto --against '$(BUF_AGAINST)'
 
 ci-bpf: build-bpf ## G3: BPF object builds, ABI matches its BTF, instruction budget
