@@ -41,16 +41,38 @@ func TestStateFlood(t *testing.T) {
 	if !st.Full {
 		t.Errorf("sweep after the flood did not report a full map: %+v", st)
 	}
-	if left, _ := scan(t, m); st.Swept[fsmgc.ReasonExited] < uint64(process) || st.Entries["process"] != 0 || len(left) != 1 {
-		t.Errorf("sweep: swept %v, entries %v, escape %v; want every exited flood process swept and the chain kept", st.Swept, st.Entries, left)
+	// On a real host other live processes may hold entries too; only exited ones are swept. One
+	// that exits after the sweep is taken by the next one.
+	left, dead := exited(t, m)
+	if len(dead) > 0 {
+		if err := s.Sweep(); err != nil {
+			t.Fatal(err)
+		}
+		left, dead = exited(t, m)
+	}
+	if len(dead) > 0 || st.Swept[fsmgc.ReasonExited] == 0 || len(left) != 1 {
+		t.Errorf("sweep of %d process entries: swept %v, exited still present %v, escape %v; want exited processes swept and the chain kept",
+			len(process), st.Swept, dead, left)
 	}
 	if got := states(h.run(t, "memfd", "execve"), fileless.meta.Name); len(got) == 0 {
 		t.Errorf("no fileless chain tracked after the sweep freed the map")
 	}
 }
 
-// scan returns the states of the escape entries and the number of process-scoped entries.
-func scan(t *testing.T, m statemap.Map) (escapeStates []uint32, process int) {
+// exited returns the escape states and the tgids of process entries whose process is gone.
+func exited(t *testing.T, m statemap.Map) (escapeStates, dead []uint32) {
+	t.Helper()
+	escapeStates, process := scan(t, m)
+	for _, tgid := range process {
+		if !statemap.Alive(tgid) {
+			dead = append(dead, tgid)
+		}
+	}
+	return escapeStates, dead
+}
+
+// scan returns the states of the escape entries and the tgids of the fileless (process) entries.
+func scan(t *testing.T, m statemap.Map) (escapeStates []uint32, process []uint32) {
 	t.Helper()
 	entries, err := m.Entries()
 	if err != nil {
@@ -61,7 +83,7 @@ func scan(t *testing.T, m statemap.Map) (escapeStates []uint32, process int) {
 		case ruleEscape:
 			escapeStates = append(escapeStates, e.State.State)
 		case ruleFileless:
-			process++
+			process = append(process, uint32(e.Key.ID))
 		}
 	}
 	return escapeStates, process
