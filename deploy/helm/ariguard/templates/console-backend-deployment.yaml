@@ -9,6 +9,9 @@ metadata:
     {{- include "ariguard.labels" . | nindent 4 }}
 spec:
   replicas: 1
+  # The SQLite database sits on a ReadWriteOnce volume: the old pod must release it first.
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app.kubernetes.io/name: ariguard-console-backend
@@ -41,7 +44,7 @@ spec:
             - --backup-keep
             - {{ .Values.console.backup.keep | quote }}
             {{- end }}
-          {{- if .Values.auth.token }}
+          {{- if include "ariguard.authEnabled" . }}
           env:
             {{- include "ariguard.authEnvVar" . | nindent 12 }}
           {{- end }}

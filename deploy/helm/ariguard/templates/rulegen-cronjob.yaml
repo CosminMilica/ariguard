@@ -50,7 +50,7 @@ spec:
                 {{- end }}
                 {{- end }}
                 - --console={{ include "ariguard.consoleUrl" . }}
-              {{- if .Values.auth.token }}
+              {{- if include "ariguard.authEnabled" . }}
               env:
                 {{- include "ariguard.authEnvVar" . | nindent 16 }}
               {{- end }}

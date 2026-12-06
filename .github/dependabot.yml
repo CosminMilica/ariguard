@@ -7,6 +7,20 @@ updates:
     groups:
       go:
         patterns: ["*"]
+  - package-ecosystem: gomod
+    directory: /console/backend
+    schedule:
+      interval: weekly
+    groups:
+      console-go:
+        patterns: ["*"]
+  - package-ecosystem: npm
+    directory: /console/frontend
+    schedule:
+      interval: weekly
+    groups:
+      console-npm:
+        patterns: ["*"]
   - package-ecosystem: cargo
     directory: /bpf
     schedule:
@@ -24,4 +38,15 @@ updates:
       interval: weekly
     groups:
       actions:
+        patterns: ["*"]
+  - package-ecosystem: docker
+    directories:
+      - /console/backend
+      - /console/frontend
+      - /deploy/docker
+      - /deploy/docker/honeypot
+    schedule:
+      interval: weekly
+    groups:
+      docker:
         patterns: ["*"]

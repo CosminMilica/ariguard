@@ -46,12 +46,40 @@ capabilities:
 {{- end -}}
 {{- end -}}
 
+{{/* Non-empty when the control-plane token is configured (inline or from an existing Secret). */}}
+{{- define "ariguard.authEnabled" -}}
+{{- if or .Values.auth.token .Values.auth.existingSecret -}}true{{- end -}}
+{{- end -}}
+
 {{- define "ariguard.authEnvVar" -}}
 - name: ARIGUARD_TOKEN
   valueFrom:
     secretKeyRef:
-      name: ariguard-auth
+      name: {{ .Values.auth.existingSecret | default "ariguard-auth" }}
       key: token
+{{- end -}}
+
+{{/* Fails the render on an unsafe or inconsistent configuration (P.7). */}}
+{{- define "ariguard.validate" -}}
+{{- $sink := include "ariguard.sinkUrl" . -}}
+{{- $errs := list -}}
+{{- if and .Values.auth.token .Values.auth.existingSecret -}}
+{{- $errs = append $errs "set auth.token or auth.existingSecret, not both" -}}
+{{- end -}}
+{{- if not .Values.dev -}}
+{{- if and (or .Values.console.enabled $sink .Values.rulegen.enabled) (not (include "ariguard.authEnabled" .)) -}}
+{{- $errs = append $errs "auth.token (or auth.existingSecret) is required: without it the console accepts unauthenticated agents and policy pushes. Generate one with `openssl rand -hex 32`, or set dev=true for a throwaway install." -}}
+{{- end -}}
+{{- if and .Values.agent.policySync $sink (not .Values.agent.policySigning.publicKey) -}}
+{{- $errs = append $errs "agent.policySigning.publicKey is required with agent.policySync: without it agents load unsigned policy from the console. Create a key pair with `ariguard-ctl keygen --out ariguard-policy` and pass --set-file agent.policySigning.publicKey=ariguard-policy.pub, set agent.policySync=false, or set dev=true for a throwaway install." -}}
+{{- end -}}
+{{- end -}}
+{{- if and .Values.rulegen.enabled .Values.agent.policySigning.publicKey .Values.agent.policySync $sink -}}
+{{- $errs = append $errs "rulegen.enabled cannot be combined with agent.policySigning.publicKey: the rulegen job pushes unsigned bundles, which the agents reject." -}}
+{{- end -}}
+{{- if $errs -}}
+{{- fail (printf "\n- %s" (join "\n- " $errs)) -}}
+{{- end -}}
 {{- end -}}
 
 {{- define "ariguard.consoleUrl" -}}

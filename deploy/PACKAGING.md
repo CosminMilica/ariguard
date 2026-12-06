@@ -30,14 +30,17 @@ deploy/helm/ariguard/
 | `image.registry` | `ghcr.io/cosminmilica` | pull base |
 | `image.tag` | `.Chart.appVersion` | image tag for all images |
 | `<component>.digest` | `""` | pin that image by digest; wins over the tag |
-| `agent.enforce` | `true` | detect vs enforce |
+| `dev` | `false` | throwaway installs: no token or policy key required |
+| `auth.token` / `auth.existingSecret` | `""` | control-plane token; required with a console |
+| `agent.policySigning.publicKey` | `""` | policy-signing key; required with `policySync` and a console |
+| `agent.enforce` | `false` | detect vs enforce |
 | `agent.sinkUrl` | auto → console backend svc | where the agent pushes |
 | `agent.resources` / `console.*.resources` | modest requests | hygiene |
 | `console.enabled` | `true` | deploy the console or agent-only |
 | `console.storage.size` | `1Gi` | SQLite PVC |
 | `console.expose` | `none\|nodePort\|ingress` | how to reach the UI |
 
-Install: `helm upgrade --install ariguard deploy/helm/ariguard -n ariguard-system --create-namespace`.
+Install: `helm upgrade --install ariguard deploy/helm/ariguard -n ariguard-system --create-namespace --set auth.token=<token> --set-file agent.policySigning.publicKey=ariguard-policy.pub`.
 The raw `deploy/k8s` kustomize stays for quick local dev; Helm is the shipped path.
 
 ## 2. CI — build + push to GHCR (`.github/workflows/release.yml`)

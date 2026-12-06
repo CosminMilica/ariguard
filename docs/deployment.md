@@ -23,18 +23,23 @@ flowchart LR
   usr(["browser"]) --> co
 ```
 
-**Modes** (Helm values): `detect` observes only, `enforce` kills at the terminal step, and
+**Modes** (Helm values): detect (the default, `agent.enforce=false`) observes only, enforce
+(`agent.enforce=true`) kills at the terminal step, and
 `agent.isolate` (default `off`; `off|dryrun|on`) appends `--isolate=<mode>` so that on a confirmed
 terminal mitigation the agent **autonomously quarantines the pod** — it labels it
 `ariguard.io/quarantine=true` and, in mode `on`, applies a namespace-scoped deny-all NetworkPolicy
 (`ariguard-quarantine`); `dryrun` labels only. This needs extra RBAC on the agent ClusterRole
 (`pods: get,patch` and `networking.k8s.io/networkpolicies: get,list,create,update`), which the
 chart and the `deploy/k8s/base/rbac.yaml` base already grant. Policy can be hot-swapped in place
-(SIGHUP). The full chart and all values are documented in
+(SIGHUP). The chart refuses to render without a control-plane token and a policy-signing public
+key unless `dev=true` (throwaway installs only). The full chart and all values are documented in
 [deploy/helm/ariguard](../deploy/helm/ariguard/README.md).
 
 ```sh
-helm upgrade --install ariguard deploy/helm/ariguard -n ariguard --create-namespace
+ariguard-ctl keygen --out ariguard-policy
+helm upgrade --install ariguard deploy/helm/ariguard -n ariguard --create-namespace \
+  --set auth.token="$(openssl rand -hex 32)" \
+  --set-file agent.policySigning.publicKey=ariguard-policy.pub
 kubectl -n ariguard port-forward svc/ariguard-console-frontend 8080:80   # open http://localhost:8080
 ```
 

@@ -1,3 +1,6 @@
+# Throwaway installs only: lifts the auth token and policy key requirements. Never in production.
+dev: false
+
 image:
   registry: ghcr.io/cosminmilica
   # Empty means .Chart.AppVersion. A component's `digest` (sha256:…) pins that image and wins over the tag.
@@ -12,16 +15,20 @@ agentNamespace:
   create: true
 
 # Shared bearer token for the control plane: the console requires it on the agent-facing /api/v1
-# endpoints (policy push/poll, register, audit, traces). Empty = disabled (dev). When set, it is
-# stored in a Secret and injected as ARIGUARD_TOKEN into the console, agents and the rulegen job.
+# endpoints (policy push/poll, register, audit, traces). Required whenever a console is involved
+# (console.enabled, agent.sinkUrl or rulegen.enabled) unless dev=true. Set token (the chart stores it
+# in a Secret) or existingSecret: the name of a Secret with key `token` that you create in both the
+# release namespace and agentNamespace.name (create that namespace yourself and set
+# agentNamespace.create=false). Injected as ARIGUARD_TOKEN into the console, agents and the rulegen job.
 auth:
   token: ""
+  existingSecret: ""
 
 agent:
   image: ariguard-agent
   digest: ""
-  # true appends --enforce, false runs detect-only.
-  enforce: true
+  # false runs detect-only; true appends --enforce and kills at a rule's terminal step.
+  enforce: false
   # true appends --deny: refuse deny-action syscalls with -EPERM via BPF LSM where a hook
   # exists (needs enforce and a kernel with BPF LSM active; falls back to kill otherwise).
   deny: false
@@ -42,7 +49,8 @@ agent:
   # every control-plane policy bundle against it before loading it into the kernel (fail-closed) — a
   # stolen push token or a compromised console then cannot swap in a forged bundle. Generate a keypair
   # with `ariguard-ctl keygen`; keep the private .key for the signing pusher (`ariguard-ctl policy
-  # push`), and put the public key here. Empty = no verification (backward-compatible).
+  # push`), and put the public key here. Required with policySync and a console unless dev=true.
+  # The rulegen job cannot sign its bundles yet, so it cannot run with a key.
   policySigning:
     publicKey: ""
   # FSM state map entries: chains in progress, one per pod (cgroup rules) or process (process rules).

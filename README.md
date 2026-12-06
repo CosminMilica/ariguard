@@ -44,11 +44,13 @@ traces) is compiled into the compact in-kernel tables offline (ML / LLM assisted
 ## Try it
 
 ```sh
-helm upgrade --install ariguard deploy/helm/ariguard -n ariguard --create-namespace
+helm upgrade --install ariguard deploy/helm/ariguard -n ariguard --create-namespace --set dev=true
 kubectl -n ariguard port-forward svc/ariguard-console-frontend 8080:80   # http://localhost:8080
 ```
 
-See [docs/deployment.md](docs/deployment.md) for the local VM + kind dev loop.
+`dev=true` is for a throwaway cluster: it runs without the control-plane token and the
+policy-signing key. A real install needs both, see the [chart README](deploy/helm/ariguard/README.md#install).
+The agent starts detect-only; `agent.enforce=true` turns on kill. See [docs/deployment.md](docs/deployment.md) for the local VM + kind dev loop.
 
 ## Academic context
 

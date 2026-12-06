@@ -15,28 +15,66 @@ loads the eBPF engine + rules into each node's kernel) and, optionally, the
 
 ## Install
 
+The chart needs a control-plane token and a policy-signing public key, and refuses to render
+without them (the error names what is missing):
+
 ```sh
-helm upgrade --install ariguard deploy/helm/ariguard -n ariguard --create-namespace
+ariguard-ctl keygen --out ariguard-policy   # keep ariguard-policy.key for signed pushes
+helm upgrade --install ariguard deploy/helm/ariguard -n ariguard --create-namespace \
+  --set auth.token="$(openssl rand -hex 32)" \
+  --set-file agent.policySigning.publicKey=ariguard-policy.pub
 kubectl label ns ariguard pod-security.kubernetes.io/enforce=restricted   # optional, recommended
+```
+
+A fresh install is **detect-only**. Turn on kill once the alerts look right:
+
+```sh
+helm upgrade ariguard deploy/helm/ariguard -n ariguard --reuse-values --set agent.enforce=true
+```
+
+Sign policy pushes with the private key, see [policy signing](../../../docs/policy-signing.md).
+The rulegen CronJob cannot sign its bundles yet, so `rulegen.enabled` fails to render together
+with a public key; run it only with `dev=true` for now.
+
+| Requirement | When | Without it |
+|---|---|---|
+| `auth.token` or `auth.existingSecret` | `console.enabled`, `agent.sinkUrl` or `rulegen.enabled` | the console accepts unauthenticated agents and policy pushes |
+| `agent.policySigning.publicKey` | `agent.policySync` with a console | agents load unsigned policy from the console |
+
+To keep the token out of Helm values, create a Secret with key `token` in both namespaces and
+pass `auth.existingSecret`. The agent namespace must exist first, so create it with the
+PodSecurity labels yourself:
+
+```sh
+kubectl create ns ariguard-agent
+kubectl label ns ariguard-agent pod-security.kubernetes.io/enforce=privileged \
+  pod-security.kubernetes.io/audit=privileged pod-security.kubernetes.io/warn=privileged
+kubectl create ns ariguard
+token=$(openssl rand -hex 32)
+for ns in ariguard ariguard-agent; do
+  kubectl -n $ns create secret generic ariguard-token --from-literal=token="$token"
+done
+helm upgrade --install ariguard deploy/helm/ariguard -n ariguard \
+  --set auth.existingSecret=ariguard-token --set agentNamespace.create=false \
+  --set-file agent.policySigning.publicKey=ariguard-policy.pub
+```
+
+Throwaway install (kind, a demo): `dev=true` lifts both requirements. Never in production.
+
+```sh
+helm upgrade --install ariguard deploy/helm/ariguard -n ariguard --create-namespace --set dev=true
 ```
 
 | Namespace | Holds | PodSecurity |
 |---|---|---|
-| `ariguard-agent` (`agentNamespace.name`) | agent DaemonSet, ServiceAccount, auth Secret copy, policy key | `privileged`, labeled by the chart |
+| `ariguard-agent` (`agentNamespace.name`) | agent DaemonSet, ServiceAccount, auth Secret copy (`ariguard-auth`, or yours with `auth.existingSecret`), policy key | `privileged`, labeled by the chart |
 | release namespace (`-n`) | console, PVC, rulegen | `restricted`-compliant; Helm cannot label it, see above |
 
-Agent-only (no console):
+Agent-only (no console, so no token or key needed):
 
 ```sh
 helm upgrade --install ariguard deploy/helm/ariguard -n ariguard \
   --set console.enabled=false
-```
-
-Detect mode (observe, no kill):
-
-```sh
-helm upgrade --install ariguard deploy/helm/ariguard -n ariguard \
-  --set agent.enforce=false
 ```
 
 ## Access the console
@@ -47,7 +85,7 @@ kubectl -n ariguard port-forward svc/ariguard-console-frontend 8080:80
 # then open http://localhost:8080
 
 # or expose it directly:
-helm upgrade --install ariguard deploy/helm/ariguard -n ariguard \
+helm upgrade ariguard deploy/helm/ariguard -n ariguard --reuse-values \
   --set console.expose=nodePort           # NodePort on the frontend
 # or
   --set console.expose=ingress --set console.ingress.host=ariguard.example.com
@@ -57,17 +95,21 @@ helm upgrade --install ariguard deploy/helm/ariguard -n ariguard \
 
 | Key | Default | Description |
 |---|---|---|
+| `dev` | `false` | throwaway installs only: lifts the `auth` and `agent.policySigning.publicKey` requirements |
+| `auth.token` | `""` | control-plane bearer token, stored in Secret `ariguard-auth` in both namespaces; required with a console unless `dev` |
+| `auth.existingSecret` | `""` | instead of `auth.token`: a Secret with key `token` you create in both namespaces |
 | `image.registry` | `ghcr.io/cosminmilica` | image registry/namespace |
 | `image.tag` | `""` → `Chart.appVersion` | tag for all images (`X.Y.Z`, no `v`) |
 | `agent.digest`, `rulegen.digest`, `console.backend.digest`, `console.frontend.digest` | `""` | pin that image by digest (`sha256:…`); wins over the tag |
 | `image.pullPolicy` | `IfNotPresent` | pull policy |
 | `agent.image` | `ariguard-agent` | agent image name |
-| `agent.enforce` | `true` | `true` = kill at the terminal step; `false` = observe only |
+| `agent.enforce` | `false` | `false` = observe only; `true` = kill at the terminal step |
 | `agent.deny` | `false` | `true` = refuse deny-action syscalls with `-EPERM` via BPF LSM where a hook exists (needs `enforce` + a kernel with BPF LSM; kill fallback otherwise) |
 | `agent.isolate` | `"off"` | `off` \| `dryrun` \| `on` → appends `--isolate=<mode>`; `on` quarantines a pod after a confirmed terminal mitigation (label + deny-all NetworkPolicy), `dryrun` labels only. NetworkPolicy enforcement is done by the CNI (Cilium/Calico); see `agent.isolateFallback` for CNIs that don't |
 | `agent.isolateFallback` | `"off"` | `off` \| `evict` → appends `--isolate-fallback=<mode>`; `evict` deletes a quarantined pod to cut its network on CNIs that ignore NetworkPolicy (e.g. kindnet). Destructive; only with `isolate: on` |
 | `agent.sinkUrl` | `""` | where the agent pushes audit; empty + console on → the console backend svc |
 | `agent.policySync` | `true` | poll the console for a newer policy bundle and hot-swap it without an image rebuild (control plane, F7); needs a sink URL. `false` appends `--policy-sync=false` to pin the baked-in bundle |
+| `agent.policySigning.publicKey` | `""` | ed25519 public key (base64, from `ariguard-ctl keygen`); agents verify every console bundle against it. Required with `policySync` and a console unless `dev` |
 | `agent.resources` | `100m`/`256Mi` requests, `512Mi` memory limit | agent container resources (no CPU limit) |
 | `agent.priorityClass.{create,name,value}` | `true`, `ariguard-agent`, `1000000000` | own PriorityClass so the agent is scheduled ahead of workloads |
 | `agent.maxUnavailable`, `agent.minReadySeconds` | `10%`, `30` | DaemonSet rollout pace |
@@ -101,9 +143,18 @@ helm upgrade --install ariguard deploy/helm/ariguard -n ariguard \
 ## Upgrade / uninstall
 
 ```sh
-helm upgrade ariguard deploy/helm/ariguard -n ariguard --set agent.enforce=true
+helm upgrade ariguard deploy/helm/ariguard -n ariguard --reuse-values --set agent.enforce=true
 helm uninstall ariguard -n ariguard
 ```
+
+### Upgrading to the safe defaults (P.7)
+
+`helm upgrade` of a release without `auth.token` or `agent.policySigning.publicKey` now fails
+with the render error. Pass them (see [Install](#install)), or `dev=true` for a throwaway
+install. `agent.enforce` now defaults to `false`: a release that relied on the old default and
+upgrades with `--reset-values` (or without `--reuse-values`) drops to detect-only, so set
+`agent.enforce=true` explicitly. The console backend now rolls out with `Recreate`, so the
+console is briefly down during an upgrade.
 
 ### Upgrading from a release in `ariguard-system`
 
@@ -120,4 +171,5 @@ kubectl -n ariguard-system exec deploy/ariguard-console-backend -- chown -R 6553
   no separate BPF deployment; the agent loads them at startup.
 - Policy can be hot-swapped in place (SIGHUP) without reloading the programs.
 - Make targets: `make helm-lint`, `make helm-template`, `make helm-package`,
-  `make helm-install`, `make helm-uninstall`.
+  `make helm-install`, `make helm-uninstall`; pass values with `HELM_ARGS`, e.g.
+  `make helm-install HELM_ARGS="-f my-values.yaml"`.
