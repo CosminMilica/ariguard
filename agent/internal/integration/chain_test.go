@@ -259,8 +259,8 @@ func memfdFlood(n int) {
 			os.Exit(2)
 		}
 		if pid == 0 {
-			syscall.RawSyscall(unix.SYS_MEMFD_CREATE, uintptr(unsafe.Pointer(name)), 0, 0)
-			syscall.RawSyscall(unix.SYS_EXIT_GROUP, 0, 0, 0)
+			_, _, _ = syscall.RawSyscall(unix.SYS_MEMFD_CREATE, uintptr(unsafe.Pointer(name)), 0, 0)
+			_, _, _ = syscall.RawSyscall(unix.SYS_EXIT_GROUP, 0, 0, 0)
 		}
 		var ws unix.WaitStatus
 		_, _ = unix.Wait4(int(pid), &ws, 0, nil)
