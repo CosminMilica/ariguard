@@ -7,6 +7,3 @@ lint:
 breaking:
   use:
     - FILE
-  # One-time exception for removing proto/statewall (E0.5); drop with the next proto change.
-  ignore:
-    - statewall
