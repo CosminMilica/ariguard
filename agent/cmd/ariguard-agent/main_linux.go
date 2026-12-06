@@ -27,6 +27,7 @@ import (
 	"github.com/CosminMilica/ariguard/agent/internal/podmeta"
 	"github.com/CosminMilica/ariguard/agent/internal/podsync/podmap"
 	"github.com/CosminMilica/ariguard/agent/internal/policy/kmap"
+	"github.com/CosminMilica/ariguard/agent/internal/seqgap"
 	"github.com/CosminMilica/ariguard/agent/internal/sink"
 	"github.com/CosminMilica/ariguard/pkg/fsm"
 )
@@ -116,14 +117,17 @@ func run(log *slog.Logger) error {
 	out = con.writer(out)
 	node := sink.NodeName(os.Getenv)
 	pol.snk = con.snk
-	if err := rn.Start(ctx, &telemetryComponent{path: cfg.telemetry, log: log}, con, pol); err != nil {
+	tel := &telemetryComponent{path: cfg.telemetry, log: log}
+	if err := rn.Start(ctx, tel, con, pol); err != nil {
 		return err
 	}
 
+	auditGaps, prioGaps := seqgap.New(seqgap.RingAudit), seqgap.New(seqgap.RingPriority)
 	pods := newPods(cfg, node, con, podmap.Map{M: obj.Maps.Pods}, podmeta.NewClient, rn.Go, log)
 	met := &metricsComponent{addr: cfg.metricsAddr, health: health, track: rn.Go, log: log, reader: metricmap.Reader{
 		M: obj.Maps.Metrics, Pods: obj.Maps.Pods, State: obj.Maps.State,
 		Names: &names, Resolver: pods.resolver, Node: node, Progs: progs, Recheck: obj.Recheck(),
+		AuditGaps: auditGaps, PrioGaps: prioGaps, Rings: tel.rings(),
 	}}
 	lrn := &learnComponent{
 		enabled: cfg.learn, k8s: pods.enabled, window: cfg.learnWindow, con: con, pods: pods.resolver,
@@ -139,7 +143,8 @@ func run(log *slog.Logger) error {
 
 	err = auditStream{
 		obj: obj, out: out, outPath: cfg.auditOut, names: &names, pods: pods.resolver,
-		reactor: pods.reactor, markThreat: lrn.markThreat(), beat: health.Beat, log: log,
+		reactor: pods.reactor, markThreat: lrn.markThreat(), auditGaps: auditGaps, prioGaps: prioGaps,
+		beat: health.Beat, log: log,
 	}.Run(ctx)
 	stop()
 	return err

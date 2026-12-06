@@ -68,6 +68,8 @@ Program and map names are the contract between `bpf/` and `agent/`.
 | map | `AG_RECHECK` | `LRU_HASH`, `MAX_TRACKED_WORKLOADS` | `pid_tgid` → `{hook, done, ts, args[6]}` |
 | map | `AG_KBUF` | `PERCPU_ARRAY`, 2 | `0` → kernel path, `1` → exec name (4 KiB each) |
 | map | `AG_RCARGS` | `PERCPU_ARRAY`, 1 | `0` → the record's `args[6]` |
+| map | `AG_AUDIT_PRIO` | `RINGBUF`, 64 KiB | kill and deny `AuditRecord`s ([S.3](s3-event-loss.md)) |
+| map | `AG_SEQ` | `PERCPU_ARRAY`, 2 | ring (`0` `AG_AUDIT`, `1` `AG_AUDIT_PRIO`) → next sequence number |
 
 Transition index = `state * num_events + event`. An empty `AG_DIMS` means no policy:
 programs return immediately.
@@ -119,7 +121,7 @@ argument predicates, more hooks. It replaces the phase 1 ABI (v2) and bundle (v2
 | map | `AG_TRANSITIONS` | `ARRAY`, `MAX_TRANSITIONS` | `trans_base + state * num_events + event` → `Transition` |
 | map | `AG_BINDINGS` | `ARRAY`, `NUM_HOOKS` | hook → `HookBindings` (up to 8) |
 | map | `AG_STATE` | `LRU_HASH`, `MAX_TRACKED_WORKLOADS` | `FsmKey` → `FsmState` |
-| map | `AG_AUDIT` | `RINGBUF`, 256 KiB | `AuditRecord` (72 B, see Tier B capture) |
+| map | `AG_AUDIT` | `RINGBUF`, 256 KiB | `AuditRecord` (80 B; `seq`, `cpu` since S.3) |
 | map | `AG_SCRATCH` | `PERCPU_ARRAY`, 1 | `0` → `[u8; PATTERN_LEN]` |
 
 Hooks, in id order: `openat setns unshare mount execve ptrace connect dup2 dup3

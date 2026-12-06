@@ -1,0 +1,39 @@
+{{- with .Values.agent.prometheusRule }}
+{{- if .enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: ariguard-agent
+  namespace: {{ include "ariguard.agentNamespace" $ }}
+  labels:
+    {{- include "ariguard.labels" $ | nindent 4 }}
+    {{- with .labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  groups:
+    - name: ariguard-event-loss
+      rules:
+        - alert: AriGuardPriorityRingDropped
+          expr: increase(ariguard_ring_dropped_total{ring="priority"}[{{ .window }}]) > 0
+          labels:
+            severity: critical
+          annotations:
+            summary: AriGuard dropped kill or deny audit records
+            description: '{{ "{{ $value | humanize }}" }} kill/deny records dropped on {{ "{{ $labels.instance }}" }}: the kernel still enforced, but the evidence is gone.'
+        - alert: AriGuardRingDropped
+          expr: increase(ariguard_ring_dropped_total{ring!="priority"}[{{ .window }}]) > 0
+          labels:
+            severity: warning
+          annotations:
+            summary: AriGuard ring buffer full
+            description: '{{ "{{ $value | humanize }}" }} records dropped from the {{ "{{ $labels.ring }}" }} ring on {{ "{{ $labels.instance }}" }}.'
+        - alert: AriGuardEventsLost
+          expr: increase(ariguard_events_lost_total[{{ .window }}]) > 0
+          labels:
+            severity: warning
+          annotations:
+            summary: AriGuard agent found gaps in a ring's sequence numbers
+            description: '{{ "{{ $value | humanize }}" }} records missing from the {{ "{{ $labels.ring }}" }} ring on {{ "{{ $labels.instance }}" }} (see events_lost lines in the audit output).'
+{{- end }}
+{{- end }}

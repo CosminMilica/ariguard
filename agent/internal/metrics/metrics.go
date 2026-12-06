@@ -23,6 +23,21 @@ type Counters struct {
 	Toctou       uint64
 	// Recheck is the S.2 TOCTOU re-check coverage level per hook (kernel, partial, user).
 	Recheck map[string]string
+	// Rings is the S.3 loss accounting per kernel ring buffer.
+	Rings []RingStat
+}
+
+// RingStat counts the records of one kernel ring buffer that the kernel dropped (ring full) and
+// that the agent found missing from the ring's per-CPU sequence numbers (S.3).
+type RingStat struct {
+	Ring    string
+	Dropped uint64
+	Lost    uint64
+}
+
+// RingReader reports the losses of a ring outside AG_METRICS (the exec telemetry ring).
+type RingReader interface {
+	RingStat() (RingStat, error)
 }
 
 // Reader returns the current counters.
@@ -112,6 +127,9 @@ func Format(c Counters) string {
 	} {
 		s += fmt.Sprintf("# HELP %s %s\n# TYPE %s counter\n%s %d\n", m.name, m.help, m.name, m.name, m.v)
 	}
+	if len(c.Rings) > 0 {
+		s += formatRings(c.Rings)
+	}
 	if len(c.Recheck) > 0 {
 		s += "# HELP ariguard_toctou_recheck Whether a hook's pointer predicates are re-checked on the kernel's copy (level kernel), partly (partial) or only read from user memory at sys_enter (user).\n# TYPE ariguard_toctou_recheck gauge\n"
 		for _, h := range slices.Sorted(maps.Keys(c.Recheck)) {
@@ -119,6 +137,19 @@ func Format(c Counters) string {
 		}
 	}
 	return s
+}
+
+func formatRings(rs []RingStat) string {
+	var b strings.Builder
+	b.WriteString("# HELP ariguard_ring_dropped_total Records a kernel ring buffer dropped because it was full.\n# TYPE ariguard_ring_dropped_total counter\n")
+	for _, r := range rs {
+		fmt.Fprintf(&b, "ariguard_ring_dropped_total{ring=%q} %d\n", r.Ring, r.Dropped)
+	}
+	b.WriteString("# HELP ariguard_events_lost_total Records missing from a ring's per-CPU sequence numbers, as seen by the agent.\n# TYPE ariguard_events_lost_total counter\n")
+	for _, r := range rs {
+		fmt.Fprintf(&b, "ariguard_events_lost_total{ring=%q} %d\n", r.Ring, r.Lost)
+	}
+	return b.String()
 }
 
 // FormatWorkloads renders ws as the ariguard_workload_state gauge; state indices above MaxStateIndex are clamped.

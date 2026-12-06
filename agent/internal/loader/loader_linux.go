@@ -33,6 +33,7 @@ type Maps struct {
 	Rules       *ebpf.Map
 	Policy      *ebpf.Map
 	Audit       *ebpf.Map
+	AuditPrio   *ebpf.Map
 	Scratch     *ebpf.Map
 	Pods        *ebpf.Map
 	Metrics     *ebpf.Map
@@ -113,6 +114,7 @@ func Load(path string, log *slog.Logger, opts ...Option) (*Object, error) {
 		{MapRules, &obj.Maps.Rules},
 		{MapPolicy, &obj.Maps.Policy},
 		{MapAudit, &obj.Maps.Audit},
+		{MapAuditPrio, &obj.Maps.AuditPrio},
 		{MapScratch, &obj.Maps.Scratch},
 		{MapPods, &obj.Maps.Pods},
 		{MapMetrics, &obj.Maps.Metrics},

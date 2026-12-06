@@ -377,10 +377,10 @@ func TestPerf(t *testing.T) {
 	exec(`INSERT INTO program_stats(node,program,runs,run_time_ns,updated) VALUES('n1','sw_openat',300,15000,0)`)
 	exec(`INSERT INTO program_stats(node,program,runs,run_time_ns,updated) VALUES('n2','sw_openat',100,5000,0)`)
 	exec(`INSERT INTO program_stats(node,program,runs,run_time_ns,updated) VALUES('n1','sw_connect',0,0,0)`)
-	// Two samples on n1 give events_per_sec = (110-100)/1s = 10 and audit_dropped = 7.
+	// Two samples on n1 give events_per_sec = (110-100)/1s = 10, audit_dropped = 7, events_lost = 5.
 	now := time.Now().UnixMilli()
 	exec(`INSERT INTO metric_samples(ts,node,events,kills,denies,audit_dropped) VALUES(?,'n1',100,0,0,0)`, now-1000)
-	exec(`INSERT INTO metric_samples(ts,node,events,kills,denies,audit_dropped) VALUES(?,'n1',110,0,0,7)`, now)
+	exec(`INSERT INTO metric_samples(ts,node,events,kills,denies,audit_dropped,events_lost) VALUES(?,'n1',110,0,0,7,5)`, now)
 
 	var got struct {
 		BPFMapBytes  int64   `json:"bpf_map_bytes"`
@@ -407,6 +407,25 @@ func TestPerf(t *testing.T) {
 	}
 	if got.AuditDropped != 7 {
 		t.Errorf("audit_dropped: %d", got.AuditDropped)
+	}
+	var nodes []struct {
+		Node       string `json:"node"`
+		EventsLost int64  `json:"events_lost"`
+	}
+	if resp, err := http.Get(srv.URL + "/api/nodes"); err != nil || json.NewDecoder(resp.Body).Decode(&nodes) != nil {
+		t.Fatalf("GET /api/nodes: %v", err)
+	}
+	if len(nodes) != 2 || nodes[0].Node != "n1" || nodes[0].EventsLost != 5 || nodes[1].EventsLost != 0 {
+		t.Errorf("nodes events_lost: %+v", nodes)
+	}
+	var ov struct {
+		Kpis map[string]float64 `json:"kpis"`
+	}
+	if resp, err := http.Get(srv.URL + "/api/overview?range=1h"); err != nil || json.NewDecoder(resp.Body).Decode(&ov) != nil {
+		t.Fatalf("GET /api/overview: %v", err)
+	}
+	if ov.Kpis["events_lost"] != 5 {
+		t.Errorf("overview events_lost: %v", ov.Kpis["events_lost"])
 	}
 	if len(got.Programs) != 2 {
 		t.Fatalf("programs: %+v", got.Programs)

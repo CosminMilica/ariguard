@@ -10,10 +10,11 @@ import (
 	"github.com/CosminMilica/ariguard/agent/internal/audit"
 	"github.com/CosminMilica/ariguard/agent/internal/audit/ringbuf"
 	"github.com/CosminMilica/ariguard/agent/internal/loader"
+	"github.com/CosminMilica/ariguard/agent/internal/seqgap"
 )
 
-// auditStream drains AG_AUDIT into the audit output in the foreground; when it returns, the agent
-// stops.
+// auditStream drains AG_AUDIT and AG_AUDIT_PRIO into the audit output in the foreground; when it
+// returns, the agent stops.
 type auditStream struct {
 	obj        *loader.Object
 	out        io.Writer
@@ -22,6 +23,8 @@ type auditStream struct {
 	pods       audit.Pods
 	reactor    audit.Reactor
 	markThreat func(cgroup uint64)
+	auditGaps  *seqgap.Tracker
+	prioGaps   *seqgap.Tracker
 	beat       func()
 	log        *slog.Logger
 }
@@ -30,5 +33,6 @@ type auditStream struct {
 func (a auditStream) Run(ctx context.Context) error {
 	a.log.Info("streaming audit", "out", a.outPath)
 	m := a.obj.Maps
-	return ringbuf.Stream(ctx, m.Audit, m.Ppid, m.ConnDst, m.Path, m.Argv, a.out, a.names, a.pods, a.reactor, a.markThreat, a.beat, a.log)
+	rings := []ringbuf.Ring{{M: m.Audit, Gaps: a.auditGaps}, {M: m.AuditPrio, Gaps: a.prioGaps}}
+	return ringbuf.Stream(ctx, rings, m.Ppid, m.ConnDst, m.Path, m.Argv, a.out, a.names, a.pods, a.reactor, a.markThreat, a.beat, a.log)
 }

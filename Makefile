@@ -244,6 +244,7 @@ ci-helm: ci-version ## G8: Helm chart lint + rendered-manifest schema validation
 	helm template $(HELM_RELEASE) $(HELM_CHART) -n $(HELM_NS) | kubeconform -strict -summary -ignore-missing-schemas -
 	helm template $(HELM_RELEASE) $(HELM_CHART) -n $(HELM_NS) --set console.enabled=false >/dev/null
 	helm template $(HELM_RELEASE) $(HELM_CHART) -n $(HELM_NS) --set rulegen.enabled=true | kubeconform -strict -summary -ignore-missing-schemas -
+	helm template $(HELM_RELEASE) $(HELM_CHART) -n $(HELM_NS) --set agent.prometheusRule.enabled=true --set-string agent.prometheusRule.labels.release=prom | kubeconform -strict -summary -ignore-missing-schemas -
 
 HELM_KIND_TAG ?= ci
 ci-helm-install: build-bpf build-agent golden ## G8: install the chart on kind with PSA baseline as the cluster default (docker, kind, helm)

@@ -12,6 +12,7 @@ import (
 	"github.com/CosminMilica/ariguard/agent/internal/audit"
 	"github.com/CosminMilica/ariguard/agent/internal/metrics"
 	"github.com/CosminMilica/ariguard/agent/internal/podmeta"
+	"github.com/CosminMilica/ariguard/agent/internal/seqgap"
 	"github.com/CosminMilica/ariguard/pkg/fsm"
 )
 
@@ -28,6 +29,9 @@ type Reader struct {
 	Node     string
 	Progs    map[string]*ebpf.Program
 	Recheck  map[string]string // S.2 coverage per hook, from loader.Object.Recheck
+	// S.3: gap trackers of AG_AUDIT and AG_AUDIT_PRIO, and the other rings' readers.
+	AuditGaps, PrioGaps *seqgap.Tracker
+	Rings               []metrics.RingReader
 }
 
 func (r Reader) Read() (metrics.Counters, error) {
@@ -41,6 +45,15 @@ func (r Reader) Read() (metrics.Counters, error) {
 			out[i] += v
 		}
 	}
+	rings := []metrics.RingStat{
+		{Ring: seqgap.RingAudit, Dropped: out[fsm.MetricAuditDropped], Lost: r.AuditGaps.Lost()},
+		{Ring: seqgap.RingPriority, Dropped: out[fsm.MetricPrioDropped], Lost: r.PrioGaps.Lost()},
+	}
+	for _, rr := range r.Rings {
+		if st, err := rr.RingStat(); err == nil { // a stopped telemetry ring must not fail /metrics
+			rings = append(rings, st)
+		}
+	}
 	return metrics.Counters{
 		Events:       out[fsm.MetricEvents],
 		Kills:        out[fsm.MetricKills],
@@ -49,6 +62,7 @@ func (r Reader) Read() (metrics.Counters, error) {
 		ReadFailed:   out[fsm.MetricReadFailed],
 		Toctou:       out[fsm.MetricToctou],
 		Recheck:      r.Recheck,
+		Rings:        rings,
 	}, nil
 }
 

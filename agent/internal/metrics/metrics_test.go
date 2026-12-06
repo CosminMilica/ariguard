@@ -20,7 +20,8 @@ func (f fakeReader) Read() (Counters, error) { return f.c, f.err }
 
 func TestFormat(t *testing.T) {
 	got := Format(Counters{Events: 7, Kills: 2, Denies: 4, AuditDropped: 1, ReadFailed: 3, Toctou: 5,
-		Recheck: map[string]string{"openat": "kernel", "connect": "partial"}})
+		Recheck: map[string]string{"openat": "kernel", "connect": "partial"},
+		Rings:   []RingStat{{Ring: "audit", Dropped: 9, Lost: 8}, {Ring: "priority"}}})
 	for _, want := range []string{
 		"# TYPE ariguard_events_total counter\nariguard_events_total 7\n",
 		"# TYPE ariguard_kills_total counter\nariguard_kills_total 2\n",
@@ -28,6 +29,8 @@ func TestFormat(t *testing.T) {
 		"# TYPE ariguard_audit_dropped_total counter\nariguard_audit_dropped_total 1\n",
 		"# TYPE ariguard_read_failures_total counter\nariguard_read_failures_total 3\n",
 		"# TYPE ariguard_toctou_mismatches_total counter\nariguard_toctou_mismatches_total 5\n",
+		"# TYPE ariguard_ring_dropped_total counter\nariguard_ring_dropped_total{ring=\"audit\"} 9\nariguard_ring_dropped_total{ring=\"priority\"} 0\n",
+		"# TYPE ariguard_events_lost_total counter\nariguard_events_lost_total{ring=\"audit\"} 8\nariguard_events_lost_total{ring=\"priority\"} 0\n",
 		"# TYPE ariguard_toctou_recheck gauge\nariguard_toctou_recheck{hook=\"connect\",level=\"partial\"} 1\nariguard_toctou_recheck{hook=\"openat\",level=\"kernel\"} 1\n",
 	} {
 		if !strings.Contains(got, want) {

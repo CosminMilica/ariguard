@@ -30,28 +30,7 @@ var verifierStats = regexp.MustCompile(`processed (\d+) insns .* peak_states (\d
 // TestEvExec loads the telemetry object with offsets from this kernel's BTF and checks ev_exec
 // against /proc for a process it starts: ppid, start time, uid, comm and argv (E0.3).
 func TestEvExec(t *testing.T) {
-	if os.Geteuid() != 0 {
-		if os.Getenv("ARIGUARD_REQUIRE_OBJECT") != "" {
-			t.Fatal("integration tests need root")
-		}
-		t.Skip("integration tests need root")
-	}
-	path := envOr("ARIGUARD_EV_OBJECT", filepath.Join(repoRoot(t), "bin", "ariguard-ev.bpf.o"))
-	if _, err := os.Stat(path); err != nil {
-		if os.Getenv("ARIGUARD_REQUIRE_OBJECT") != "" {
-			t.Fatal(err)
-		}
-		t.Skipf("telemetry object: %v", err)
-	}
-	spec, offs, err := sensor.Spec(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s, err := sensor.Open(spec, ebpf.CollectionOptions{Programs: ebpf.ProgramOptions{LogLevel: ebpf.LogLevelStats}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = s.Close() })
+	s, offs := openSensor(t, ebpf.CollectionOptions{Programs: ebpf.ProgramOptions{LogLevel: ebpf.LogLevelStats}})
 	release, _ := os.ReadFile("/proc/sys/kernel/osrelease")
 	t.Logf("kernel %s, offsets %v", strings.TrimSpace(string(release)), offs)
 	if m := verifierStats.FindStringSubmatch(s.VerifierLog()); m != nil {
@@ -69,7 +48,7 @@ func TestEvExec(t *testing.T) {
 			case events <- ev:
 			default:
 			}
-		}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	}()
 	t.Cleanup(func() {
 		cancel()
@@ -89,6 +68,35 @@ func TestEvExec(t *testing.T) {
 	t.Run("truncated", func(t *testing.T) {
 		checkExec(t, events, self, []string{self, marker, strings.Repeat("a", 600)}, true)
 	})
+}
+
+// openSensor loads and attaches the telemetry object; it skips (or fails under
+// ARIGUARD_REQUIRE_OBJECT) without root or the object.
+func openSensor(t *testing.T, opts ebpf.CollectionOptions) (*sensor.Sensor, map[string]uint32) {
+	t.Helper()
+	if os.Geteuid() != 0 {
+		if os.Getenv("ARIGUARD_REQUIRE_OBJECT") != "" {
+			t.Fatal("integration tests need root")
+		}
+		t.Skip("integration tests need root")
+	}
+	path := envOr("ARIGUARD_EV_OBJECT", filepath.Join(repoRoot(t), "bin", "ariguard-ev.bpf.o"))
+	if _, err := os.Stat(path); err != nil {
+		if os.Getenv("ARIGUARD_REQUIRE_OBJECT") != "" {
+			t.Fatal(err)
+		}
+		t.Skipf("telemetry object: %v", err)
+	}
+	spec, offs, err := sensor.Spec(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := sensor.Open(spec, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	return s, offs
 }
 
 // checkExec starts the test binary with args (it only sleeps), then compares its exec event

@@ -14,6 +14,7 @@ type nodeOut struct {
 	HooksTotal    int     `json:"hooks_total"`
 	Status        string  `json:"status"`
 	EventsPerSec  float64 `json:"events_per_sec"`
+	EventsLost    int64   `json:"events_lost"`
 }
 
 func (a *API) nodes(w http.ResponseWriter, r *http.Request) {
@@ -42,6 +43,7 @@ func (a *API) nodes(w http.ResponseWriter, r *http.Request) {
 			n.Status = "ready"
 		}
 		n.EventsPerSec = stats[n.Node].eventsPerSec
+		n.EventsLost = stats[n.Node].lost
 		out = append(out, n)
 	}
 	writeJSON(w, out)

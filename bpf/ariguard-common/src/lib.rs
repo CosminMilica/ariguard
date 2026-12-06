@@ -177,6 +177,10 @@ pub struct AuditRecord {
     pub action: u32,
     pub enforced: u32,
     pub comm: [u8; COMM_LEN],
+    /// Per-CPU, per-ring sequence number: a gap means records were dropped (S.3).
+    pub seq: u64,
+    pub cpu: u32,
+    pub _pad: u32,
 }
 
 /// Observed IPv4 `connect` destination, written to AG_CONNDST keyed by tgid (B3). `ip`/`port` are

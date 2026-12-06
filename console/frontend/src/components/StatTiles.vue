@@ -10,7 +10,7 @@ const tiles = computed(() => {
     { k: 'Workloads', v: k ? String(k.workloads) : '—', d: `${store.nodes.length} nodes`, c: '' },
     { k: 'Events / sec', v: k ? fmtNum(k.events_per_sec) : '—', d: `last ${store.range}`, c: 'teal' },
     { k: 'Mitigations', v: k ? String(k.kills) : '—', d: k ? `${fmtNum(k.kills_total ?? 0)} total` : '', c: 'crit' },
-    { k: 'Audit dropped', v: k ? String(k.audit_dropped) : '—', d: k && k.audit_dropped ? 'events lost' : 'ringbuf ok', c: '' },
+    { k: 'Events lost', v: k ? String(k.events_lost) : '—', d: k ? `${k.audit_dropped} audit dropped` : '', c: k && k.events_lost ? 'crit' : '' },
     { k: 'Rules', v: k ? String(k.rules) : '—', d: `${hooks} hooks`, c: '' },
     { k: 'Agents', v: k ? `${healthy}/${k.agents}` : '—', d: 'healthy', c: 'teal' },
   ]

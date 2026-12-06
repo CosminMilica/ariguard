@@ -98,7 +98,7 @@ func encode(t *testing.T, r ExecEvent) []byte {
 }
 
 func TestDecodeExec(t *testing.T) {
-	r := ExecEvent{Kind: EvExec, TsNs: 7, StartBoottime: 9, CgroupID: 42, Pid: 10, Tgid: 10, Ppid: 1, UID: 1000, GID: 1000}
+	r := ExecEvent{Kind: EvExec, TsNs: 7, StartBoottime: 9, CgroupID: 42, Pid: 10, Tgid: 10, Ppid: 1, UID: 1000, GID: 1000, Seq: 5, CPU: 3}
 	copy(r.Comm[:], "sleep")
 	block := "/bin/sleep\x005\x00"
 	copy(r.Argv[:], block)
@@ -107,7 +107,7 @@ func TestDecodeExec(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ev.Event != "process_exec" || ev.Comm != "sleep" || ev.Ppid != 1 || ev.CgroupID != 42 || ev.StartBoottimeNs != 9 {
+	if ev.Event != "process_exec" || ev.Comm != "sleep" || ev.Ppid != 1 || ev.CgroupID != 42 || ev.StartBoottimeNs != 9 || ev.Seq != 5 || ev.CPU != 3 {
 		t.Errorf("decoded %+v", ev)
 	}
 	if !slices.Equal(ev.Argv, []string{"/bin/sleep", "5"}) || ev.ArgvTruncated || ev.ArgvUnreadable {

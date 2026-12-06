@@ -72,6 +72,7 @@ helm upgrade --install ariguard deploy/helm/ariguard -n ariguard \
 | `agent.priorityClass.{create,name,value}` | `true`, `ariguard-agent`, `1000000000` | own PriorityClass so the agent is scheduled ahead of workloads |
 | `agent.maxUnavailable`, `agent.minReadySeconds` | `10%`, `30` | DaemonSet rollout pace |
 | `agent.affinity` | Linux, not Fargate, not virtual-kubelet | node affinity for the DaemonSet |
+| `agent.prometheusRule.{enabled,labels,window}` | `false`, `{}`, `5m` | a prometheus-operator `PrometheusRule` alerting on dropped or lost audit/telemetry records (needs the CRD; `labels` selects it into your Prometheus) |
 | `console.enabled` | `true` | deploy the console (false = agent only) |
 | `console.backend.image` | `ariguard-console-backend` | backend image name |
 | `console.frontend.image` | `ariguard-console-frontend` | frontend image name |
@@ -91,6 +92,8 @@ helm upgrade --install ariguard deploy/helm/ariguard -n ariguard \
 - `DaemonSet` `ariguard-agent` (privileged; loads the baked-in BPF object + policy).
   Probes: startup and liveness on `/healthz` (audit drain alive), readiness on `/readyz`
   (BPF programs attached too), all on the metrics port 9102.
+- When `agent.prometheusRule.enabled`: `PrometheusRule` `ariguard-agent` (alerts
+  `AriGuardPriorityRingDropped`, `AriGuardRingDropped`, `AriGuardEventsLost`).
 - When `console.enabled`: `ariguard-console-backend` (Deployment + Service + PVC)
   and `ariguard-console-frontend` (Deployment + Service), plus a NodePort/Ingress
   when `console.expose` is set.

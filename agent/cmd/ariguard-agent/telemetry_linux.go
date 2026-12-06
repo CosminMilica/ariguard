@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 
+	"github.com/CosminMilica/ariguard/agent/internal/metrics"
 	"github.com/CosminMilica/ariguard/agent/internal/telemetry/sensor"
 )
 
@@ -16,6 +17,7 @@ import (
 type telemetryComponent struct {
 	path string
 	log  *slog.Logger
+	s    *sensor.Sensor
 }
 
 func (t *telemetryComponent) Start(ctx context.Context) error {
@@ -28,6 +30,7 @@ func (t *telemetryComponent) Start(ctx context.Context) error {
 		return nil
 	}
 	t.log.Info("telemetry streaming", "object", t.path, "out", "stdout")
+	t.s = s
 	go func() {
 		defer func() { _ = s.Close() }()
 		if err := s.Stream(ctx, os.Stdout, t.log); err != nil {
@@ -35,4 +38,12 @@ func (t *telemetryComponent) Start(ctx context.Context) error {
 		}
 	}()
 	return nil
+}
+
+// rings returns the exec ring's loss reader when telemetry is running (S.3).
+func (t *telemetryComponent) rings() []metrics.RingReader {
+	if t.s == nil {
+		return nil
+	}
+	return []metrics.RingReader{t.s}
 }
