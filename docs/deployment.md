@@ -84,8 +84,9 @@ ariguard/
 
 ## Requirements
 
-- Linux kernel **≥ 5.7** with BTF (`/sys/kernel/btf/vmlinux`); `CONFIG_BPF_LSM=y` with `bpf`
-  in `/sys/kernel/security/lsm` for the `-EPERM` deny (kill fallback otherwise).
+- Linux kernel **≥ 5.8** (BPF ringbuf) with BTF (`/sys/kernel/btf/vmlinux`); `CONFIG_BPF_LSM=y` with `bpf`
+  in `/sys/kernel/security/lsm` for the `-EPERM` deny (kill fallback otherwise). Per arch and
+  kernel: [edr-plan.md §5.2](edr-plan.md#52-kernel-and-architecture-matrix).
 - Autonomous isolation (`--isolate=on`) is **CNI-agnostic** and does not require Cilium: a
   NetworkPolicy-enforcing CNI (**Cilium/Calico**) makes the deny-all policy cut traffic (pod stays
   up for investigation); on a CNI that ignores NetworkPolicy (kindnet, kind's default) use

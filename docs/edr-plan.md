@@ -29,7 +29,7 @@ Findings that change scope or order:
 
 - Aya likely emits no CO-RE relocations → E0 spike; offsets from kernel BTF as rodata, or libbpf C for `ev_*` (D10).
 - `ev_*` gets its own ELF and loader, loaded per program; one failing program must not stop the FSM.
-- File/socket telemetry on `fentry` (kprobe fallback); LSM only for deny. BPF LSM is off by default on EKS, GKE, AKS, Bottlerocket; arm64 has no trampolines before 6.0.
+- File/socket telemetry on `fentry` (`sys_enter_*` fallback, no kprobes: D16); LSM only for deny. BPF LSM is off by default on EKS, GKE, AKS, Bottlerocket; arm64 has no trampolines before 6.0.
 - Every event carries `process_key = H(boot_id, tgid, start_boottime)`; timestamps from boot time.
 - The current agent path can't carry telemetry volume; new zero-allocation pipeline.
 - On VMs the agent emits nothing today (`IsPod` drop); refactor `run()` before E2.
@@ -164,7 +164,7 @@ prevention product keeps working at every step.
 2. Measure the real 5.15 verifier headroom (`processed N insns` per `sw_*`) and settle M2 with
    numbers (done: E0.1 gate, E0.2 in `docs/spikes/e0.2-advance-subprogram.md`). Telemetry must not
    compete for that budget.
-3. Record the decisions in §5 (short table in this file).
+3. Record the decisions in §5 (short table in this file). (D9–D12, D16 done in E0.4: §5.1, §5.2)
 4. Write `proto/ariguard/events/v1/events.proto`: `ProcessExec`, `ProcessExit`, `FileActivity`,
    `NetworkActivity`, `CredChange`, `ModuleLoad`, plus a common header
    (host id, boot id, ts, pid/tgid, ppid, uid/euid, cgroup id, container/pod or systemd unit).
@@ -293,7 +293,7 @@ Rules for new code:
 
 ## 5. Decisions to take in E0
 
-| # | Question | Options | Lean |
+| # | Question | Options | Lean / outcome |
 |---|---|---|---|
 | D1 | Own telemetry or reuse a sensor | own `ev_*` / Tetragon / Tracee | own (same hooks as FSM, one agent) |
 | D2 | Event schema | own / OCSF-aligned / ECS | OCSF-aligned proto |
@@ -303,16 +303,51 @@ Rules for new code:
 | D6 | DNS visibility | packet parse (`cgroup_skb`) / resolver uprobes / skip in MVP | skip in MVP, packet parse later |
 | D7 | Host isolation | nftables / `cgroup_skb` | nftables first |
 | D8 | Agent identity | own CA / SPIFFE (SPIRE) | own CA, SPIFFE-compatible ids |
-| D9 | Kernel floor | 5.15 version / feature probing | feature probing + coverage levels FULL / STANDARD / BASIC / UNSUPPORTED (admits RHEL 9) |
-| D10 | Kernel struct access | Aya + BTF rodata offsets / libbpf C for `ev_*` | Aya + BTF rodata offsets, direct loads on BTF contexts ([E0.3 spike](spikes/e0.3-ev-exec.md)) |
-| D11 | Bus | NATS JetStream / Kafka / none | JetStream; Kafka only above ~1M ev/s |
-| D12 | Process identity | pid + time / `process_key` | `H(boot_id, tgid, start_boottime)` |
+| D9 | Kernel floor | 5.15 version / feature probing | **decided:** feature probing, levels FULL / STANDARD / BASIC / UNSUPPORTED (§5.2) |
+| D10 | Kernel struct access | Aya + BTF rodata offsets / libbpf C for `ev_*` | **decided:** Aya + BTF rodata offsets, direct loads on BTF contexts (§5.1) |
+| D11 | Bus | NATS JetStream / Kafka / none | **decided:** NATS JetStream (§5.1) |
+| D12 | Process identity | pid + time / `process_key` | **decided:** `process_key` = 16 bytes of SHA-256(boot_id, tgid, start_boottime) (§5.1) |
 | D13 | Console auth | BFF session / SPA tokens | BFF with HttpOnly cookie |
 | D14 | Hunt input | raw SQL / HQL compiled server-side | HQL; raw SQL admin-only, read-only user |
 | D15 | Tenancy | single / `tenant_id` from day one | `tenant_id` from day one |
-| D16 | arm64 | supported / best effort | supported; kprobe variants + arm64 CI leg |
+| D16 | arm64 | supported / best effort | **decided:** supported at the level its kernel allows (§5.2); no kprobe variants (§5.1) |
 | D17 | Delivery | self-hosted / SaaS | self-hosted first |
 | D18 | Test tooling | Playwright only / own Go runner / Robot / Venom | **decided:** see §0.1 |
+
+### 5.1 Outcomes (E0.4, 2026-12-06)
+
+| # | Outcome | Reason |
+|---|---|---|
+| D10 | `ev_*` stay in Aya. The agent reads struct offsets from kernel BTF and sets them as `.rodata` globals; programs load fields directly from BTF-typed contexts (`tp_btf`, `fentry`, `lsm`) and keep `bpf_probe_read_kernel` for pointers the verifier cannot type. | [E0.3](spikes/e0.3-ev-exec.md): Aya emits 0 CO-RE relocations and offsets differ on every kernel (`task_struct.mm` 992 / 1040 / 1208 on 5.15 / 6.6 / 7.2), so build-time offsets are wrong. One object worked on 5.15 → 7.2, x86 and arm64, with ~4× fewer verifier instructions than `probe_read_kernel`. Revisit if `ev_*` needs bitfields or many optional fields. |
+| D11 | NATS JetStream between ingest and its consumers (ClickHouse writer, detection engine); one stream per tenant, subject per event class. Kafka only if sustained load passes ~1M events/s. | Self-hosted first (D17): one small binary with a file store, no JVM or KRaft quorum. Consumers replay independently, so a ClickHouse outage or a detection-engine restart loses nothing. No spike measured a reason to deviate. |
+| D12 | `process_key` = first 16 bytes of SHA-256(`boot_id` ‖ `tgid` u32 LE ‖ `start_boottime` u64 LE), computed by the agent; `parent_key` the same over the parent. In `Header` since E0.5. | A pid is reused; `start_boottime` is fixed for the life of a process and `ev_exec` already reads it ([E0.3](spikes/e0.3-ev-exec.md), checked against `/proc/<pid>/stat`). The random 128-bit `boot_id` separates reboots and hosts without a host id. 128 bits make collisions negligible across a fleet. E1 also reads `real_parent->start_boottime` so `parent_key` needs no lookup. |
+| D16 | arm64 is supported; each node reports the level in §5.2 that its kernel allows. No kprobe variants: where `fentry`/LSM are missing (arm64 < 6.0), file and network telemetry fall back to the `sys_enter_*` tracepoints the FSM already uses, reported as `user` coverage. An arm64 kernel leg joins CI in E1 (GitHub `ubuntu-24.04-arm` host kernel); until then arm64 results come from the local VM. | arm64 BPF trampolines (needed by `fentry` and BPF LSM) arrived in 6.0. On arm64 5.15 an LSM attach fails ("create raw tracepoint: not supported"); `ev_exec` (`tp_btf`) and the FSM work on 5.15 → 7.2. §4.1 keeps kprobes off the detection path. |
+
+### 5.2 Kernel and architecture matrix
+
+Feature needs: FSM = BPF ringbuf (5.8) + syscall tracepoints; deny and re-check = BPF LSM active
+(`bpf` in `/sys/kernel/security/lsm`) + kernel BTF; telemetry = kernel BTF (`tp_btf`); file/net
+telemetry (E1) = `fentry` trampolines. Without BPF LSM a deny falls back to kill and the re-check
+reports `user` (`ariguard_toctou_recheck{hook,level}`).
+
+| Arch | Kernel | FSM detect + kill | Deny (`-EPERM`) | TOCTOU re-check | Exec telemetry | File/net telemetry (E1) | Evidence |
+|---|---|---|---|---|---|---|---|
+| x86_64 | < 5.8 | no (no BPF ringbuf) | no | no | no | no | — |
+| x86_64 | 5.8 – 5.14 (RHEL 9: 5.14 + backports) | expected | with BPF LSM | with BPF LSM | expected | `fentry` | not tested |
+| x86_64 | 5.15, 6.1, 6.6, 6.12, 7.0, stable | yes | with BPF LSM | `kernel` on open, exec, connect, unix connect | yes | `fentry` | CI kernel matrix, every PR |
+| arm64 | 5.15 (< 6.0) | yes | no (no trampolines) | `user` | yes | `sys_enter_*` fallback | local VM (vimto) |
+| arm64 | 6.1 | yes | unconfirmed: attaches, hooks did not fire in the local image | unconfirmed | yes | `fentry` | local VM (vimto) |
+| arm64 | 6.6, 6.8, stable (7.2) | yes | with BPF LSM | `kernel` on open, exec; connect needs `CONFIG_SECURITY_NETWORK` (absent in the vimto images) | yes | `fentry` | local VM (vimto, Lima 6.8) |
+
+Verifier headroom: the largest program uses 22.8% of the 1M limit on 5.15 and 6.1, 19.2% on 6.6,
+23.2% on 6.12 (`testdata/verifier/baseline.json`, after S.3).
+
+| Level | Kernel has | Agent gives |
+|---|---|---|
+| FULL | ringbuf, BTF, BPF LSM active, trampolines, `CONFIG_SECURITY_NETWORK` | FSM with deny, `kernel` re-check on every hook, all telemetry |
+| STANDARD | ringbuf, BTF; BPF LSM off (default on EKS, GKE, AKS, Bottlerocket) or arm64 < 6.0 | FSM with kill (no deny), `user` re-check, all telemetry (arm64 < 6.0: file/net from `sys_enter_*`) |
+| BASIC | ringbuf; no kernel BTF | FSM with kill only; the loader drops LSM and re-check programs, telemetry does not load (not tested) |
+| UNSUPPORTED | no BPF ringbuf (< 5.8) or no syscall tracepoints | the FSM object does not load |
 
 ## 6. How to start (first two weeks)
 
