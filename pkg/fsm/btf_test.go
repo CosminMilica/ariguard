@@ -100,7 +100,7 @@ func TestMapCapacitiesMatchObject(t *testing.T) {
 		keySize    uint32
 		valueSize  uint32
 	}{
-		{"AG_STATE", ebpf.LRUHash, MaxTrackedWorkloads, 16, 16},
+		{"AG_STATE", ebpf.Hash, MaxTrackedWorkloads, 16, 16},
 		{"AG_TRANSITIONS", ebpf.Array, MaxTransitions, 4, 8},
 		{"AG_BINDINGS", ebpf.Array, NumHooks, 4, 1016},
 		{"AG_RULES", ebpf.Array, MaxRules, 4, 32},

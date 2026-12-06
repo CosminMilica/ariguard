@@ -21,8 +21,19 @@ type Counters struct {
 	AuditDropped uint64
 	ReadFailed   uint64
 	Toctou       uint64
+	// State is AG_STATE occupancy (S.4); nil omits it.
+	State *StateStats
 	// Recheck is the S.2 TOCTOU re-check coverage level per hook (kernel, partial, user).
 	Recheck map[string]string
+}
+
+// StateStats is AG_STATE occupancy: live entries by rule scope, entries the agent swept by reason,
+// and whether the map was full at the last sweep (new chains were not tracked).
+type StateStats struct {
+	Capacity uint32
+	Full     bool
+	Entries  map[string]uint64
+	Swept    map[string]uint64
 }
 
 // Reader returns the current counters.
@@ -112,6 +123,9 @@ func Format(c Counters) string {
 	} {
 		s += fmt.Sprintf("# HELP %s %s\n# TYPE %s counter\n%s %d\n", m.name, m.help, m.name, m.name, m.v)
 	}
+	if c.State != nil {
+		s += FormatState(*c.State)
+	}
 	if len(c.Recheck) > 0 {
 		s += "# HELP ariguard_toctou_recheck Whether a hook's pointer predicates are re-checked on the kernel's copy (level kernel), partly (partial) or only read from user memory at sys_enter (user).\n# TYPE ariguard_toctou_recheck gauge\n"
 		for _, h := range slices.Sorted(maps.Keys(c.Recheck)) {
@@ -119,6 +133,26 @@ func Format(c Counters) string {
 		}
 	}
 	return s
+}
+
+// FormatState renders AG_STATE occupancy as gauges and the swept entries as a counter.
+func FormatState(st StateStats) string {
+	var b strings.Builder
+	b.WriteString("# HELP ariguard_fsm_state_entries Live FSM state map entries by rule scope.\n# TYPE ariguard_fsm_state_entries gauge\n")
+	for _, k := range slices.Sorted(maps.Keys(st.Entries)) {
+		fmt.Fprintf(&b, "ariguard_fsm_state_entries{scope=%q} %d\n", k, st.Entries[k])
+	}
+	fmt.Fprintf(&b, "# HELP ariguard_fsm_state_capacity Size of the FSM state map.\n# TYPE ariguard_fsm_state_capacity gauge\nariguard_fsm_state_capacity %d\n", st.Capacity)
+	full := 0
+	if st.Full {
+		full = 1
+	}
+	fmt.Fprintf(&b, "# HELP ariguard_fsm_state_full Whether the FSM state map was full at the last sweep: new chains were not tracked.\n# TYPE ariguard_fsm_state_full gauge\nariguard_fsm_state_full %d\n", full)
+	b.WriteString("# HELP ariguard_fsm_state_swept_total FSM state entries removed by the agent, by reason (exited process, expired window).\n# TYPE ariguard_fsm_state_swept_total counter\n")
+	for _, k := range slices.Sorted(maps.Keys(st.Swept)) {
+		fmt.Fprintf(&b, "ariguard_fsm_state_swept_total{reason=%q} %d\n", k, st.Swept[k])
+	}
+	return b.String()
 }
 
 // FormatWorkloads renders ws as the ariguard_workload_state gauge; state indices above MaxStateIndex are clamped.

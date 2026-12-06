@@ -40,7 +40,7 @@ size/offset tests (bpf2go does not apply to a Rust object). Linker flags `--btf`
 | D2 | Hooks: `openat`, `setns`, `unshare`, `mount`, `execve`, `ptrace` — no `open` | `open` does not exist on arm64 (Apple Silicon dev VM) |
 | D3 | Events are gated by bindings (hook → event + optional path prefix) | without predicates every `openat` would trip the FSM |
 | D4 | State expires after `window_ns` without progress (back to `normal`) | a chain must complete within a time window; cuts false positives |
-| D5 | State map is `LRU_HASH`, preallocated (`MAX_TRACKED_WORKLOADS`) | fixed memory; stale cgroups evicted instead of exhausting the map |
+| D5 | State map is a preallocated `HASH` (`MAX_TRACKED_WORKLOADS`, `--fsm-state-capacity`); the agent sweeps dead entries | fixed memory; an LRU let a process flood evict an in-progress chain (S.4) |
 | D6 | Path buffer lives in a per-CPU scratch map, not on the stack | 512 B stack limit; keeps the hot path allocation-free |
 | D7 | In phase 1 the agent runs as a plain binary on the VM, not as a DaemonSet | shortest dev loop; DaemonSet lands with `DEP-1.1` |
 | D8 | Track every non-root cgroup; per-pod selection comes later | kind pods are nested cgroups of the VM kernel; good enough for detection |
@@ -57,7 +57,7 @@ Program and map names are the contract between `bpf/` and `agent/`.
 | Kind | Name | Type / attach point | Key → value |
 |---|---|---|---|
 | program | `sw_openat` … `sw_ptrace` | tracepoint `syscalls/sys_enter_<hook>` | — |
-| map | `AG_STATE` | `LRU_HASH`, `MAX_TRACKED_WORKLOADS` | `FsmKey` → `FsmState` |
+| map | `AG_STATE` | `HASH`, `MAX_TRACKED_WORKLOADS` | `FsmKey` → `FsmState` |
 | map | `AG_TRANSITIONS` | `ARRAY`, `MAX_TRANSITIONS` | `u32` index → `Transition` |
 | map | `AG_BINDINGS` | `ARRAY`, `NUM_HOOKS` | `u32` hook → `HookBindings` |
 | map | `AG_DIMS` | `ARRAY`, 1 | `0` → `Dims` |
@@ -118,7 +118,7 @@ argument predicates, more hooks. It replaces the phase 1 ABI (v2) and bundle (v2
 | map | `AG_RULES` | `ARRAY`, `MAX_RULES` | rule → `Rule` |
 | map | `AG_TRANSITIONS` | `ARRAY`, `MAX_TRANSITIONS` | `trans_base + state * num_events + event` → `Transition` |
 | map | `AG_BINDINGS` | `ARRAY`, `NUM_HOOKS` | hook → `HookBindings` (up to 8) |
-| map | `AG_STATE` | `LRU_HASH`, `MAX_TRACKED_WORKLOADS` | `FsmKey` → `FsmState` |
+| map | `AG_STATE` | `HASH`, `MAX_TRACKED_WORKLOADS` | `FsmKey` → `FsmState` |
 | map | `AG_AUDIT` | `RINGBUF`, 256 KiB | `AuditRecord` (72 B, see Tier B capture) |
 | map | `AG_SCRATCH` | `PERCPU_ARRAY`, 1 | `0` → `[u8; PATTERN_LEN]` |
 
@@ -200,7 +200,7 @@ enforcement** from the existing tracepoint engine plus the safety machinery it r
 | F4 | Atomic transition before enforcing: CAS on `FsmState.state` | replaces last-writer-wins (E9); only the committed winner enforces, so a concurrent syscall can't skip the step that triggers the kill |
 | F5 | KILL fires only when `enforce==1` AND the committed transition's action is `kill` AND the cgroup ∈ `AG_PODS` | `throttle`/`deny` stay audit-only on this branch; `deny` becomes real with the LSM follow-up |
 | F6 | `dup2` has no tracepoint on arm64 | glibc maps `dup2`→`dup3` there (already covered); LSM coverage is a follow-up |
-| F7 | Per-CPU metrics map `AG_METRICS` | events / kills / dropped-audit / denies / read-failure counters, read by the agent and exposed as Prometheus metrics |
+| F7 | Per-CPU metrics map `AG_METRICS` | events / kills / dropped-audit / denies / read-failure / TOCTOU counters, read by the agent and exposed as Prometheus metrics |
 
 ### ABI additions (v3.1, additive — no existing field moves)
 
@@ -403,6 +403,32 @@ they emit an `AuditRecord` with `event = EVENT_UNREADABLE` and `rule = RULE_NONE
 (`ariguard_read_failures_total`). `handle()` is unchanged, so its verifier cost is unchanged; the
 rule still does not match an unreadable path. Making it enforceable belongs to S.2 (re-check on
 the kernel's copy in LSM).
+
+### FSM state under a process flood (S.4)
+
+`AG_STATE` holds one entry per chain in progress: per pod for cgroup rules, per process for process
+rules. It used to be an `LRU_HASH`: a pod that spawned about 4x the capacity of short processes,
+each advancing a process rule (any `memfd_create`), evicted its own in-progress container-escape
+chain, which then restarted from `normal` with no record. At the default 16,384 entries that took
+65,536 processes in about 13 s, inside the 30 s window ([measurements](spikes/s4-state-flood.md)).
+
+It is now a preallocated `HASH`, so an entry in progress is never evicted. When the map is full, a
+new chain is not tracked; updating an existing entry still works (the kernel keeps a spare element
+per CPU). The BPF side is otherwise unchanged: a check on the failed insert inside `advance()` cost
++60% verifier instructions on 5.15/6.1, because `advance()` is walked once per path through
+`handle()`.
+
+The kernel deletes an entry only when its rule returns to the initial state, so the agent sweeps
+every 5 s (`fsmgc`): process entries whose tgid no longer exists (needs the host PID namespace,
+`hostPID: true`; elsewhere this check is off) and non-terminal entries past their window. It
+re-reads an entry before deleting it and keeps it if the kernel changed it. A sweep that finds the
+map full sets `ariguard_fsm_state_full` and logs a warning. Metrics:
+`ariguard_fsm_state_entries{scope}`, `ariguard_fsm_state_capacity`, `ariguard_fsm_state_full`,
+`ariguard_fsm_state_swept_total{reason}`. Capacity is `--fsm-state-capacity` (chart
+`agent.fsmStateCapacity`, about 100 bytes per entry).
+
+A flood of processes that stay alive can still fill the map; new chains are then untracked, and the
+full map is reported per node (not per event or pod).
 
 ### `PATH_INET` — network-connect predicate (FP-killer)
 

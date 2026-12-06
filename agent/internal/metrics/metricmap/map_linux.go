@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"unsafe"
 
 	"github.com/cilium/ebpf"
 
@@ -28,6 +29,8 @@ type Reader struct {
 	Node     string
 	Progs    map[string]*ebpf.Program
 	Recheck  map[string]string // S.2 coverage per hook, from loader.Object.Recheck
+	// StateStats returns AG_STATE occupancy (S.4); nil omits it.
+	StateStats func() metrics.StateStats
 }
 
 func (r Reader) Read() (metrics.Counters, error) {
@@ -41,6 +44,11 @@ func (r Reader) Read() (metrics.Counters, error) {
 			out[i] += v
 		}
 	}
+	var st *metrics.StateStats
+	if r.StateStats != nil {
+		v := r.StateStats()
+		st = &v
+	}
 	return metrics.Counters{
 		Events:       out[fsm.MetricEvents],
 		Kills:        out[fsm.MetricKills],
@@ -48,12 +56,20 @@ func (r Reader) Read() (metrics.Counters, error) {
 		AuditDropped: out[fsm.MetricAuditDropped],
 		ReadFailed:   out[fsm.MetricReadFailed],
 		Toctou:       out[fsm.MetricToctou],
+		State:        st,
 		Recheck:      r.Recheck,
 	}, nil
 }
 
-// MapBytes returns the constant pre-allocated BPF map byte budget.
-func (r Reader) MapBytes() uint64 { return fsm.BPFMapBytes() }
+// MapBytes returns the pre-allocated BPF map byte budget, with AG_STATE at its loaded size.
+func (r Reader) MapBytes() uint64 {
+	b := fsm.BPFMapBytes()
+	if r.State != nil {
+		entry := uint64(unsafe.Sizeof(fsm.FsmKey{}) + unsafe.Sizeof(fsm.FsmState{}))
+		b = b - uint64(fsm.MaxTrackedWorkloads)*entry + uint64(r.State.MaxEntries())*entry
+	}
+	return b
+}
 
 // Programs returns per-program BPF run-time stats for every loaded ariguard
 // program. It is empty unless Progs is set (BPF statistics enabled). Reading a

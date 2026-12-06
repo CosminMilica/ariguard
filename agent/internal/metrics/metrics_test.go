@@ -20,6 +20,8 @@ func (f fakeReader) Read() (Counters, error) { return f.c, f.err }
 
 func TestFormat(t *testing.T) {
 	got := Format(Counters{Events: 7, Kills: 2, Denies: 4, AuditDropped: 1, ReadFailed: 3, Toctou: 5,
+		State: &StateStats{Capacity: 16384, Full: true, Entries: map[string]uint64{"cgroup": 2, "process": 9},
+			Swept: map[string]uint64{"exited": 4, "expired": 1}},
 		Recheck: map[string]string{"openat": "kernel", "connect": "partial"}})
 	for _, want := range []string{
 		"# TYPE ariguard_events_total counter\nariguard_events_total 7\n",
@@ -28,6 +30,10 @@ func TestFormat(t *testing.T) {
 		"# TYPE ariguard_audit_dropped_total counter\nariguard_audit_dropped_total 1\n",
 		"# TYPE ariguard_read_failures_total counter\nariguard_read_failures_total 3\n",
 		"# TYPE ariguard_toctou_mismatches_total counter\nariguard_toctou_mismatches_total 5\n",
+		"# TYPE ariguard_fsm_state_full gauge\nariguard_fsm_state_full 1\n",
+		"# TYPE ariguard_fsm_state_entries gauge\nariguard_fsm_state_entries{scope=\"cgroup\"} 2\nariguard_fsm_state_entries{scope=\"process\"} 9\n",
+		"# TYPE ariguard_fsm_state_capacity gauge\nariguard_fsm_state_capacity 16384\n",
+		"# TYPE ariguard_fsm_state_swept_total counter\nariguard_fsm_state_swept_total{reason=\"exited\"} 4\nariguard_fsm_state_swept_total{reason=\"expired\"} 1\n",
 		"# TYPE ariguard_toctou_recheck gauge\nariguard_toctou_recheck{hook=\"connect\",level=\"partial\"} 1\nariguard_toctou_recheck{hook=\"openat\",level=\"kernel\"} 1\n",
 	} {
 		if !strings.Contains(got, want) {

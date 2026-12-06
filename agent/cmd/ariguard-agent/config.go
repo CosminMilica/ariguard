@@ -4,9 +4,11 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/CosminMilica/ariguard/agent/internal/responder"
+	"github.com/CosminMilica/ariguard/pkg/fsm"
 )
 
 // config is the agent's launch configuration, parsed and validated before anything is loaded.
@@ -29,6 +31,7 @@ type config struct {
 	learnWindow     time.Duration
 	telemetry       string
 	protectedNS     string // comma-separated
+	stateCapacity   uint
 	k8s             k8sMode
 }
 
@@ -85,6 +88,7 @@ func parseConfig(fs *flag.FlagSet, args []string, getenv func(string) string) (c
 	fs.BoolVar(&c.learn, "learn", false, "learn-mode: emit full-syscall traces from this node's pods to the console for novel-chain mining (F11; needs --sink-url). Adds a second program per hook and extra load; off by default")
 	fs.DurationVar(&c.learnWindow, "learn-window", 10*time.Second, "learn-mode: idle gap after which a per-process syscall trace is closed and posted")
 	fs.StringVar(&c.telemetry, "telemetry", "", "path to the ev_* telemetry object (bin/ariguard-ev.bpf.o); exec events go to stdout as JSON lines. Experimental (E0.3); a load failure only disables telemetry")
+	fs.UintVar(&c.stateCapacity, "fsm-state-capacity", uint(fsm.MaxTrackedWorkloads), "entries in the FSM state map: chains in progress, one per pod (cgroup rules) or process (process rules). When full, a new chain is audited as state_full instead of evicting one in progress")
 	fs.StringVar(&c.protectedNS, "protected-namespaces", "ariguard-system", "comma-separated namespaces autonomous isolation never touches (AriGuard's own), in addition to kube-system, kube-public and kube-node-lease")
 	applyDev := func(*config) error { return nil }
 	if devFlags != nil {
@@ -96,6 +100,9 @@ func parseConfig(fs *flag.FlagSet, args []string, getenv func(string) string) (c
 	if c.objectPath == "" || c.bundlePath == "" {
 		fs.Usage()
 		return config{}, errRequired
+	}
+	if c.stateCapacity == 0 || c.stateCapacity > math.MaxUint32 {
+		return config{}, &flagValueError{flag: "--fsm-state-capacity", err: errors.New("must be between 1 and 2^32-1")}
 	}
 	var err error
 	if c.isolate, err = responder.ParseMode(*isolate); err != nil {
