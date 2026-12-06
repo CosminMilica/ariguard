@@ -83,6 +83,8 @@ const (
 	FileOp_FILE_OP_DELETE         FileOp = 3 // OCSF activity 4
 	FileOp_FILE_OP_RENAME         FileOp = 4 // OCSF activity 5
 	FileOp_FILE_OP_SET_ATTRIBUTES FileOp = 5 // OCSF activity 6 (chmod, chown)
+	FileOp_FILE_OP_READ_SENSITIVE FileOp = 6 // OCSF activity 2 Read; open of a watched path (shadow, SA tokens, SSH keys)
+	FileOp_FILE_OP_MOUNT          FileOp = 7 // OCSF activity 12
 )
 
 // Enum value maps for FileOp.
@@ -94,6 +96,8 @@ var (
 		3: "FILE_OP_DELETE",
 		4: "FILE_OP_RENAME",
 		5: "FILE_OP_SET_ATTRIBUTES",
+		6: "FILE_OP_READ_SENSITIVE",
+		7: "FILE_OP_MOUNT",
 	}
 	FileOp_value = map[string]int32{
 		"FILE_OP_UNSPECIFIED":    0,
@@ -102,6 +106,8 @@ var (
 		"FILE_OP_DELETE":         3,
 		"FILE_OP_RENAME":         4,
 		"FILE_OP_SET_ATTRIBUTES": 5,
+		"FILE_OP_READ_SENSITIVE": 6,
+		"FILE_OP_MOUNT":          7,
 	}
 )
 
@@ -243,6 +249,8 @@ const (
 	KernelOp_KERNEL_OP_MODULE_LOAD   KernelOp = 1 // OCSF 1002 Kernel Extension Activity, Load
 	KernelOp_KERNEL_OP_MODULE_UNLOAD KernelOp = 2 // OCSF 1002 Kernel Extension Activity, Unload
 	KernelOp_KERNEL_OP_BPF_PROG_LOAD KernelOp = 3 // OCSF 1003 Kernel Activity, Create
+	KernelOp_KERNEL_OP_NS_CHANGE     KernelOp = 4 // OCSF 1003 Kernel Activity; setns, unshare, nsenter
+	KernelOp_KERNEL_OP_PTRACE        KernelOp = 5 // OCSF 1003 Kernel Activity; ptrace attach and /proc/<pid>/mem access
 )
 
 // Enum value maps for KernelOp.
@@ -252,12 +260,16 @@ var (
 		1: "KERNEL_OP_MODULE_LOAD",
 		2: "KERNEL_OP_MODULE_UNLOAD",
 		3: "KERNEL_OP_BPF_PROG_LOAD",
+		4: "KERNEL_OP_NS_CHANGE",
+		5: "KERNEL_OP_PTRACE",
 	}
 	KernelOp_value = map[string]int32{
 		"KERNEL_OP_UNSPECIFIED":   0,
 		"KERNEL_OP_MODULE_LOAD":   1,
 		"KERNEL_OP_MODULE_UNLOAD": 2,
 		"KERNEL_OP_BPF_PROG_LOAD": 3,
+		"KERNEL_OP_NS_CHANGE":     4,
+		"KERNEL_OP_PTRACE":        5,
 	}
 )
 
@@ -946,8 +958,15 @@ type ProcessExec struct {
 	// mm or the argv range could not be read; argv is empty.
 	ArgvUnreadable bool    `protobuf:"varint,5,opt,name=argv_unreadable,json=argvUnreadable,proto3" json:"argv_unreadable,omitempty"`
 	Exe            *FileId `protobuf:"bytes,6,opt,name=exe,proto3" json:"exe,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// Selected variables only: LD_PRELOAD, LD_LIBRARY_PATH, GCONV_PATH.
+	Env          map[string]string `protobuf:"bytes,7,rep,name=env,proto3" json:"env,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	EnvTruncated bool              `protobuf:"varint,8,opt,name=env_truncated,json=envTruncated,proto3" json:"env_truncated,omitempty"`
+	// Resolved working directory at exec.
+	Cwd           string `protobuf:"bytes,9,opt,name=cwd,proto3" json:"cwd,omitempty"`
+	CwdTruncated  bool   `protobuf:"varint,10,opt,name=cwd_truncated,json=cwdTruncated,proto3" json:"cwd_truncated,omitempty"`
+	CwdUnreadable bool   `protobuf:"varint,11,opt,name=cwd_unreadable,json=cwdUnreadable,proto3" json:"cwd_unreadable,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ProcessExec) Reset() {
@@ -1020,6 +1039,41 @@ func (x *ProcessExec) GetExe() *FileId {
 		return x.Exe
 	}
 	return nil
+}
+
+func (x *ProcessExec) GetEnv() map[string]string {
+	if x != nil {
+		return x.Env
+	}
+	return nil
+}
+
+func (x *ProcessExec) GetEnvTruncated() bool {
+	if x != nil {
+		return x.EnvTruncated
+	}
+	return false
+}
+
+func (x *ProcessExec) GetCwd() string {
+	if x != nil {
+		return x.Cwd
+	}
+	return ""
+}
+
+func (x *ProcessExec) GetCwdTruncated() bool {
+	if x != nil {
+		return x.CwdTruncated
+	}
+	return false
+}
+
+func (x *ProcessExec) GetCwdUnreadable() bool {
+	if x != nil {
+		return x.CwdUnreadable
+	}
+	return false
 }
 
 // OCSF 1007 Process Activity, activity Launch. The header is the new process; parent_key is the
@@ -1125,15 +1179,19 @@ func (x *ProcessExit) GetSignal() uint32 {
 type FileActivity struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Op    FileOp                 `protobuf:"varint,1,opt,name=op,proto3,enum=ariguard.events.v1.FileOp" json:"op,omitempty"`
-	Path  string                 `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
-	// Rename target.
+	// Mount target for FILE_OP_MOUNT.
+	Path string `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
+	// Rename target; mount source for FILE_OP_MOUNT.
 	NewPath        string `protobuf:"bytes,3,opt,name=new_path,json=newPath,proto3" json:"new_path,omitempty"`
 	PathTruncated  bool   `protobuf:"varint,4,opt,name=path_truncated,json=pathTruncated,proto3" json:"path_truncated,omitempty"`
 	PathUnreadable bool   `protobuf:"varint,5,opt,name=path_unreadable,json=pathUnreadable,proto3" json:"path_unreadable,omitempty"`
 	// open(2) flags, chmod mode.
-	Flags         uint32  `protobuf:"varint,6,opt,name=flags,proto3" json:"flags,omitempty"`
-	Mode          uint32  `protobuf:"varint,7,opt,name=mode,proto3" json:"mode,omitempty"`
-	File          *FileId `protobuf:"bytes,8,opt,name=file,proto3" json:"file,omitempty"`
+	Flags  uint32  `protobuf:"varint,6,opt,name=flags,proto3" json:"flags,omitempty"`
+	Mode   uint32  `protobuf:"varint,7,opt,name=mode,proto3" json:"mode,omitempty"`
+	File   *FileId `protobuf:"bytes,8,opt,name=file,proto3" json:"file,omitempty"`
+	FsType string  `protobuf:"bytes,9,opt,name=fs_type,json=fsType,proto3" json:"fs_type,omitempty"`
+	// MS_* flags.
+	MountFlags    uint64 `protobuf:"varint,10,opt,name=mount_flags,json=mountFlags,proto3" json:"mount_flags,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1222,6 +1280,20 @@ func (x *FileActivity) GetFile() *FileId {
 		return x.File
 	}
 	return nil
+}
+
+func (x *FileActivity) GetFsType() string {
+	if x != nil {
+		return x.FsType
+	}
+	return ""
+}
+
+func (x *FileActivity) GetMountFlags() uint64 {
+	if x != nil {
+		return x.MountFlags
+	}
+	return 0
 }
 
 // OCSF 4001 Network Activity.
@@ -1436,6 +1508,107 @@ func (x *CredChange) GetNewCapEffective() uint64 {
 	return 0
 }
 
+// Namespace inode numbers; 0 when not read.
+type Namespaces struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Mnt           uint32                 `protobuf:"varint,1,opt,name=mnt,proto3" json:"mnt,omitempty"`
+	Pid           uint32                 `protobuf:"varint,2,opt,name=pid,proto3" json:"pid,omitempty"`
+	Net           uint32                 `protobuf:"varint,3,opt,name=net,proto3" json:"net,omitempty"`
+	Uts           uint32                 `protobuf:"varint,4,opt,name=uts,proto3" json:"uts,omitempty"`
+	Ipc           uint32                 `protobuf:"varint,5,opt,name=ipc,proto3" json:"ipc,omitempty"`
+	User          uint32                 `protobuf:"varint,6,opt,name=user,proto3" json:"user,omitempty"`
+	Cgroup        uint32                 `protobuf:"varint,7,opt,name=cgroup,proto3" json:"cgroup,omitempty"`
+	Time          uint32                 `protobuf:"varint,8,opt,name=time,proto3" json:"time,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Namespaces) Reset() {
+	*x = Namespaces{}
+	mi := &file_ariguard_events_v1_events_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Namespaces) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Namespaces) ProtoMessage() {}
+
+func (x *Namespaces) ProtoReflect() protoreflect.Message {
+	mi := &file_ariguard_events_v1_events_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Namespaces.ProtoReflect.Descriptor instead.
+func (*Namespaces) Descriptor() ([]byte, []int) {
+	return file_ariguard_events_v1_events_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *Namespaces) GetMnt() uint32 {
+	if x != nil {
+		return x.Mnt
+	}
+	return 0
+}
+
+func (x *Namespaces) GetPid() uint32 {
+	if x != nil {
+		return x.Pid
+	}
+	return 0
+}
+
+func (x *Namespaces) GetNet() uint32 {
+	if x != nil {
+		return x.Net
+	}
+	return 0
+}
+
+func (x *Namespaces) GetUts() uint32 {
+	if x != nil {
+		return x.Uts
+	}
+	return 0
+}
+
+func (x *Namespaces) GetIpc() uint32 {
+	if x != nil {
+		return x.Ipc
+	}
+	return 0
+}
+
+func (x *Namespaces) GetUser() uint32 {
+	if x != nil {
+		return x.User
+	}
+	return 0
+}
+
+func (x *Namespaces) GetCgroup() uint32 {
+	if x != nil {
+		return x.Cgroup
+	}
+	return 0
+}
+
+func (x *Namespaces) GetTime() uint32 {
+	if x != nil {
+		return x.Time
+	}
+	return 0
+}
+
 // OCSF 1002 Kernel Extension Activity or 1003 Kernel Activity, by op.
 type KernelActivity struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -1443,15 +1616,22 @@ type KernelActivity struct {
 	// Module or BPF program name.
 	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	// finit_module file.
-	Path          string `protobuf:"bytes,3,opt,name=path,proto3" json:"path,omitempty"`
-	BpfProgType   uint32 `protobuf:"varint,4,opt,name=bpf_prog_type,json=bpfProgType,proto3" json:"bpf_prog_type,omitempty"`
+	Path        string      `protobuf:"bytes,3,opt,name=path,proto3" json:"path,omitempty"`
+	BpfProgType uint32      `protobuf:"varint,4,opt,name=bpf_prog_type,json=bpfProgType,proto3" json:"bpf_prog_type,omitempty"`
+	OldNs       *Namespaces `protobuf:"bytes,5,opt,name=old_ns,json=oldNs,proto3" json:"old_ns,omitempty"`
+	NewNs       *Namespaces `protobuf:"bytes,6,opt,name=new_ns,json=newNs,proto3" json:"new_ns,omitempty"`
+	// Process being traced or accessed.
+	TargetKey []byte `protobuf:"bytes,7,opt,name=target_key,json=targetKey,proto3" json:"target_key,omitempty"`
+	TargetPid uint32 `protobuf:"varint,8,opt,name=target_pid,json=targetPid,proto3" json:"target_pid,omitempty"`
+	// PTRACE_MODE_* bits.
+	PtraceMode    uint32 `protobuf:"varint,9,opt,name=ptrace_mode,json=ptraceMode,proto3" json:"ptrace_mode,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *KernelActivity) Reset() {
 	*x = KernelActivity{}
-	mi := &file_ariguard_events_v1_events_proto_msgTypes[10]
+	mi := &file_ariguard_events_v1_events_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1463,7 +1643,7 @@ func (x *KernelActivity) String() string {
 func (*KernelActivity) ProtoMessage() {}
 
 func (x *KernelActivity) ProtoReflect() protoreflect.Message {
-	mi := &file_ariguard_events_v1_events_proto_msgTypes[10]
+	mi := &file_ariguard_events_v1_events_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1476,7 +1656,7 @@ func (x *KernelActivity) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use KernelActivity.ProtoReflect.Descriptor instead.
 func (*KernelActivity) Descriptor() ([]byte, []int) {
-	return file_ariguard_events_v1_events_proto_rawDescGZIP(), []int{10}
+	return file_ariguard_events_v1_events_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *KernelActivity) GetOp() KernelOp {
@@ -1507,6 +1687,41 @@ func (x *KernelActivity) GetBpfProgType() uint32 {
 	return 0
 }
 
+func (x *KernelActivity) GetOldNs() *Namespaces {
+	if x != nil {
+		return x.OldNs
+	}
+	return nil
+}
+
+func (x *KernelActivity) GetNewNs() *Namespaces {
+	if x != nil {
+		return x.NewNs
+	}
+	return nil
+}
+
+func (x *KernelActivity) GetTargetKey() []byte {
+	if x != nil {
+		return x.TargetKey
+	}
+	return nil
+}
+
+func (x *KernelActivity) GetTargetPid() uint32 {
+	if x != nil {
+		return x.TargetPid
+	}
+	return 0
+}
+
+func (x *KernelActivity) GetPtraceMode() uint32 {
+	if x != nil {
+		return x.PtraceMode
+	}
+	return 0
+}
+
 // OCSF 2004 Detection Finding: an in-kernel FSM transition (AG_AUDIT / AG_AUDIT_PRIO).
 type FsmAudit struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
@@ -1532,7 +1747,7 @@ type FsmAudit struct {
 
 func (x *FsmAudit) Reset() {
 	*x = FsmAudit{}
-	mi := &file_ariguard_events_v1_events_proto_msgTypes[11]
+	mi := &file_ariguard_events_v1_events_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1544,7 +1759,7 @@ func (x *FsmAudit) String() string {
 func (*FsmAudit) ProtoMessage() {}
 
 func (x *FsmAudit) ProtoReflect() protoreflect.Message {
-	mi := &file_ariguard_events_v1_events_proto_msgTypes[11]
+	mi := &file_ariguard_events_v1_events_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1557,7 +1772,7 @@ func (x *FsmAudit) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FsmAudit.ProtoReflect.Descriptor instead.
 func (*FsmAudit) Descriptor() ([]byte, []int) {
-	return file_ariguard_events_v1_events_proto_rawDescGZIP(), []int{11}
+	return file_ariguard_events_v1_events_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *FsmAudit) GetHook() string {
@@ -1671,7 +1886,7 @@ type FileHash struct {
 
 func (x *FileHash) Reset() {
 	*x = FileHash{}
-	mi := &file_ariguard_events_v1_events_proto_msgTypes[12]
+	mi := &file_ariguard_events_v1_events_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1683,7 +1898,7 @@ func (x *FileHash) String() string {
 func (*FileHash) ProtoMessage() {}
 
 func (x *FileHash) ProtoReflect() protoreflect.Message {
-	mi := &file_ariguard_events_v1_events_proto_msgTypes[12]
+	mi := &file_ariguard_events_v1_events_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1696,7 +1911,7 @@ func (x *FileHash) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FileHash.ProtoReflect.Descriptor instead.
 func (*FileHash) Descriptor() ([]byte, []int) {
-	return file_ariguard_events_v1_events_proto_rawDescGZIP(), []int{12}
+	return file_ariguard_events_v1_events_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *FileHash) GetFile() *FileId {
@@ -1749,7 +1964,7 @@ type WorkloadInfo struct {
 
 func (x *WorkloadInfo) Reset() {
 	*x = WorkloadInfo{}
-	mi := &file_ariguard_events_v1_events_proto_msgTypes[13]
+	mi := &file_ariguard_events_v1_events_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1761,7 +1976,7 @@ func (x *WorkloadInfo) String() string {
 func (*WorkloadInfo) ProtoMessage() {}
 
 func (x *WorkloadInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_ariguard_events_v1_events_proto_msgTypes[13]
+	mi := &file_ariguard_events_v1_events_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1774,7 +1989,7 @@ func (x *WorkloadInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WorkloadInfo.ProtoReflect.Descriptor instead.
 func (*WorkloadInfo) Descriptor() ([]byte, []int) {
-	return file_ariguard_events_v1_events_proto_rawDescGZIP(), []int{13}
+	return file_ariguard_events_v1_events_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *WorkloadInfo) GetCgroupId() uint64 {
@@ -1867,7 +2082,7 @@ type RingHealth struct {
 
 func (x *RingHealth) Reset() {
 	*x = RingHealth{}
-	mi := &file_ariguard_events_v1_events_proto_msgTypes[14]
+	mi := &file_ariguard_events_v1_events_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1879,7 +2094,7 @@ func (x *RingHealth) String() string {
 func (*RingHealth) ProtoMessage() {}
 
 func (x *RingHealth) ProtoReflect() protoreflect.Message {
-	mi := &file_ariguard_events_v1_events_proto_msgTypes[14]
+	mi := &file_ariguard_events_v1_events_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1892,7 +2107,7 @@ func (x *RingHealth) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RingHealth.ProtoReflect.Descriptor instead.
 func (*RingHealth) Descriptor() ([]byte, []int) {
-	return file_ariguard_events_v1_events_proto_rawDescGZIP(), []int{14}
+	return file_ariguard_events_v1_events_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *RingHealth) GetRing() Ring {
@@ -1930,7 +2145,7 @@ type FsmStateHealth struct {
 
 func (x *FsmStateHealth) Reset() {
 	*x = FsmStateHealth{}
-	mi := &file_ariguard_events_v1_events_proto_msgTypes[15]
+	mi := &file_ariguard_events_v1_events_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1942,7 +2157,7 @@ func (x *FsmStateHealth) String() string {
 func (*FsmStateHealth) ProtoMessage() {}
 
 func (x *FsmStateHealth) ProtoReflect() protoreflect.Message {
-	mi := &file_ariguard_events_v1_events_proto_msgTypes[15]
+	mi := &file_ariguard_events_v1_events_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1955,7 +2170,7 @@ func (x *FsmStateHealth) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FsmStateHealth.ProtoReflect.Descriptor instead.
 func (*FsmStateHealth) Descriptor() ([]byte, []int) {
-	return file_ariguard_events_v1_events_proto_rawDescGZIP(), []int{15}
+	return file_ariguard_events_v1_events_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *FsmStateHealth) GetCapacity() uint32 {
@@ -1996,7 +2211,7 @@ type HookRecheck struct {
 
 func (x *HookRecheck) Reset() {
 	*x = HookRecheck{}
-	mi := &file_ariguard_events_v1_events_proto_msgTypes[16]
+	mi := &file_ariguard_events_v1_events_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2008,7 +2223,7 @@ func (x *HookRecheck) String() string {
 func (*HookRecheck) ProtoMessage() {}
 
 func (x *HookRecheck) ProtoReflect() protoreflect.Message {
-	mi := &file_ariguard_events_v1_events_proto_msgTypes[16]
+	mi := &file_ariguard_events_v1_events_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2021,7 +2236,7 @@ func (x *HookRecheck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HookRecheck.ProtoReflect.Descriptor instead.
 func (*HookRecheck) Descriptor() ([]byte, []int) {
-	return file_ariguard_events_v1_events_proto_rawDescGZIP(), []int{16}
+	return file_ariguard_events_v1_events_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *HookRecheck) GetHook() string {
@@ -2056,7 +2271,7 @@ type AgentHealth struct {
 
 func (x *AgentHealth) Reset() {
 	*x = AgentHealth{}
-	mi := &file_ariguard_events_v1_events_proto_msgTypes[17]
+	mi := &file_ariguard_events_v1_events_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2068,7 +2283,7 @@ func (x *AgentHealth) String() string {
 func (*AgentHealth) ProtoMessage() {}
 
 func (x *AgentHealth) ProtoReflect() protoreflect.Message {
-	mi := &file_ariguard_events_v1_events_proto_msgTypes[17]
+	mi := &file_ariguard_events_v1_events_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2081,7 +2296,7 @@ func (x *AgentHealth) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentHealth.ProtoReflect.Descriptor instead.
 func (*AgentHealth) Descriptor() ([]byte, []int) {
-	return file_ariguard_events_v1_events_proto_rawDescGZIP(), []int{17}
+	return file_ariguard_events_v1_events_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *AgentHealth) GetRings() []*RingHealth {
@@ -2163,7 +2378,7 @@ type EventsLost struct {
 
 func (x *EventsLost) Reset() {
 	*x = EventsLost{}
-	mi := &file_ariguard_events_v1_events_proto_msgTypes[18]
+	mi := &file_ariguard_events_v1_events_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2175,7 +2390,7 @@ func (x *EventsLost) String() string {
 func (*EventsLost) ProtoMessage() {}
 
 func (x *EventsLost) ProtoReflect() protoreflect.Message {
-	mi := &file_ariguard_events_v1_events_proto_msgTypes[18]
+	mi := &file_ariguard_events_v1_events_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2188,7 +2403,7 @@ func (x *EventsLost) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventsLost.ProtoReflect.Descriptor instead.
 func (*EventsLost) Descriptor() ([]byte, []int) {
-	return file_ariguard_events_v1_events_proto_rawDescGZIP(), []int{18}
+	return file_ariguard_events_v1_events_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *EventsLost) GetRing() Ring {
@@ -2277,19 +2492,28 @@ const file_ariguard_events_v1_events_proto_rawDesc = "" +
 	"\x06FileId\x12\x10\n" +
 	"\x03dev\x18\x01 \x01(\x04R\x03dev\x12\x14\n" +
 	"\x05inode\x18\x02 \x01(\x04R\x05inode\x12\x19\n" +
-	"\bmtime_ns\x18\x03 \x01(\x03R\amtimeNs\"\xe7\x01\n" +
+	"\bmtime_ns\x18\x03 \x01(\x03R\amtimeNs\"\xde\x03\n" +
 	"\vProcessExec\x12*\n" +
 	"\x11start_boottime_ns\x18\x01 \x01(\x04R\x0fstartBoottimeNs\x12\x1a\n" +
 	"\bfilename\x18\x02 \x01(\tR\bfilename\x12\x12\n" +
 	"\x04argv\x18\x03 \x03(\tR\x04argv\x12%\n" +
 	"\x0eargv_truncated\x18\x04 \x01(\bR\rargvTruncated\x12'\n" +
 	"\x0fargv_unreadable\x18\x05 \x01(\bR\x0eargvUnreadable\x12,\n" +
-	"\x03exe\x18\x06 \x01(\v2\x1a.ariguard.events.v1.FileIdR\x03exe\"9\n" +
+	"\x03exe\x18\x06 \x01(\v2\x1a.ariguard.events.v1.FileIdR\x03exe\x12:\n" +
+	"\x03env\x18\a \x03(\v2(.ariguard.events.v1.ProcessExec.EnvEntryR\x03env\x12#\n" +
+	"\renv_truncated\x18\b \x01(\bR\fenvTruncated\x12\x10\n" +
+	"\x03cwd\x18\t \x01(\tR\x03cwd\x12#\n" +
+	"\rcwd_truncated\x18\n" +
+	" \x01(\bR\fcwdTruncated\x12%\n" +
+	"\x0ecwd_unreadable\x18\v \x01(\bR\rcwdUnreadable\x1a6\n" +
+	"\bEnvEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"9\n" +
 	"\vProcessFork\x12*\n" +
 	"\x11start_boottime_ns\x18\x01 \x01(\x04R\x0fstartBoottimeNs\"B\n" +
 	"\vProcessExit\x12\x1b\n" +
 	"\texit_code\x18\x01 \x01(\x05R\bexitCode\x12\x16\n" +
-	"\x06signal\x18\x02 \x01(\rR\x06signal\"\x93\x02\n" +
+	"\x06signal\x18\x02 \x01(\rR\x06signal\"\xcd\x02\n" +
 	"\fFileActivity\x12*\n" +
 	"\x02op\x18\x01 \x01(\x0e2\x1a.ariguard.events.v1.FileOpR\x02op\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12\x19\n" +
@@ -2298,7 +2522,11 @@ const file_ariguard_events_v1_events_proto_rawDesc = "" +
 	"\x0fpath_unreadable\x18\x05 \x01(\bR\x0epathUnreadable\x12\x14\n" +
 	"\x05flags\x18\x06 \x01(\rR\x05flags\x12\x12\n" +
 	"\x04mode\x18\a \x01(\rR\x04mode\x12.\n" +
-	"\x04file\x18\b \x01(\v2\x1a.ariguard.events.v1.FileIdR\x04file\"\xd5\x02\n" +
+	"\x04file\x18\b \x01(\v2\x1a.ariguard.events.v1.FileIdR\x04file\x12\x17\n" +
+	"\afs_type\x18\t \x01(\tR\x06fsType\x12\x1f\n" +
+	"\vmount_flags\x18\n" +
+	" \x01(\x04R\n" +
+	"mountFlags\"\xd5\x02\n" +
 	"\x0fNetworkActivity\x12-\n" +
 	"\x02op\x18\x01 \x01(\x0e2\x1d.ariguard.events.v1.NetworkOpR\x02op\x129\n" +
 	"\x06family\x18\x02 \x01(\x0e2!.ariguard.events.v1.AddressFamilyR\x06family\x12\x1a\n" +
@@ -2320,12 +2548,30 @@ const file_ariguard_events_v1_events_proto_rawDesc = "" +
 	"\aold_gid\x18\x05 \x01(\rR\x06oldGid\x12\x17\n" +
 	"\anew_gid\x18\x06 \x01(\rR\x06newGid\x12*\n" +
 	"\x11old_cap_effective\x18\a \x01(\x04R\x0foldCapEffective\x12*\n" +
-	"\x11new_cap_effective\x18\b \x01(\x04R\x0fnewCapEffective\"\x8a\x01\n" +
+	"\x11new_cap_effective\x18\b \x01(\x04R\x0fnewCapEffective\"\xa6\x01\n" +
+	"\n" +
+	"Namespaces\x12\x10\n" +
+	"\x03mnt\x18\x01 \x01(\rR\x03mnt\x12\x10\n" +
+	"\x03pid\x18\x02 \x01(\rR\x03pid\x12\x10\n" +
+	"\x03net\x18\x03 \x01(\rR\x03net\x12\x10\n" +
+	"\x03uts\x18\x04 \x01(\rR\x03uts\x12\x10\n" +
+	"\x03ipc\x18\x05 \x01(\rR\x03ipc\x12\x12\n" +
+	"\x04user\x18\x06 \x01(\rR\x04user\x12\x16\n" +
+	"\x06cgroup\x18\a \x01(\rR\x06cgroup\x12\x12\n" +
+	"\x04time\x18\b \x01(\rR\x04time\"\xd7\x02\n" +
 	"\x0eKernelActivity\x12,\n" +
 	"\x02op\x18\x01 \x01(\x0e2\x1c.ariguard.events.v1.KernelOpR\x02op\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n" +
 	"\x04path\x18\x03 \x01(\tR\x04path\x12\"\n" +
-	"\rbpf_prog_type\x18\x04 \x01(\rR\vbpfProgType\"\x8d\x03\n" +
+	"\rbpf_prog_type\x18\x04 \x01(\rR\vbpfProgType\x125\n" +
+	"\x06old_ns\x18\x05 \x01(\v2\x1e.ariguard.events.v1.NamespacesR\x05oldNs\x125\n" +
+	"\x06new_ns\x18\x06 \x01(\v2\x1e.ariguard.events.v1.NamespacesR\x05newNs\x12\x1d\n" +
+	"\n" +
+	"target_key\x18\a \x01(\fR\ttargetKey\x12\x1d\n" +
+	"\n" +
+	"target_pid\x18\b \x01(\rR\ttargetPid\x12\x1f\n" +
+	"\vptrace_mode\x18\t \x01(\rR\n" +
+	"ptraceMode\"\x8d\x03\n" +
 	"\bFsmAudit\x12\x12\n" +
 	"\x04hook\x18\x01 \x01(\tR\x04hook\x12\x12\n" +
 	"\x04rule\x18\x02 \x01(\tR\x04rule\x12\x14\n" +
@@ -2405,14 +2651,16 @@ const file_ariguard_events_v1_events_proto_rawDesc = "" +
 	"\n" +
 	"RING_AUDIT\x10\x01\x12\x11\n" +
 	"\rRING_PRIORITY\x10\x02\x12\x0f\n" +
-	"\vRING_EVENTS\x10\x03*\x8b\x01\n" +
+	"\vRING_EVENTS\x10\x03*\xba\x01\n" +
 	"\x06FileOp\x12\x17\n" +
 	"\x13FILE_OP_UNSPECIFIED\x10\x00\x12\x10\n" +
 	"\fFILE_OP_OPEN\x10\x01\x12\x12\n" +
 	"\x0eFILE_OP_CREATE\x10\x02\x12\x12\n" +
 	"\x0eFILE_OP_DELETE\x10\x03\x12\x12\n" +
 	"\x0eFILE_OP_RENAME\x10\x04\x12\x1a\n" +
-	"\x16FILE_OP_SET_ATTRIBUTES\x10\x05*m\n" +
+	"\x16FILE_OP_SET_ATTRIBUTES\x10\x05\x12\x1a\n" +
+	"\x16FILE_OP_READ_SENSITIVE\x10\x06\x12\x11\n" +
+	"\rFILE_OP_MOUNT\x10\a*m\n" +
 	"\tNetworkOp\x12\x1a\n" +
 	"\x16NETWORK_OP_UNSPECIFIED\x10\x00\x12\x16\n" +
 	"\x12NETWORK_OP_CONNECT\x10\x01\x12\x15\n" +
@@ -2422,12 +2670,14 @@ const file_ariguard_events_v1_events_proto_rawDesc = "" +
 	"\x1aADDRESS_FAMILY_UNSPECIFIED\x10\x00\x12\x17\n" +
 	"\x13ADDRESS_FAMILY_INET\x10\x01\x12\x18\n" +
 	"\x14ADDRESS_FAMILY_INET6\x10\x02\x12\x17\n" +
-	"\x13ADDRESS_FAMILY_UNIX\x10\x03*z\n" +
+	"\x13ADDRESS_FAMILY_UNIX\x10\x03*\xa9\x01\n" +
 	"\bKernelOp\x12\x19\n" +
 	"\x15KERNEL_OP_UNSPECIFIED\x10\x00\x12\x19\n" +
 	"\x15KERNEL_OP_MODULE_LOAD\x10\x01\x12\x1b\n" +
 	"\x17KERNEL_OP_MODULE_UNLOAD\x10\x02\x12\x1b\n" +
-	"\x17KERNEL_OP_BPF_PROG_LOAD\x10\x03*\xa2\x01\n" +
+	"\x17KERNEL_OP_BPF_PROG_LOAD\x10\x03\x12\x17\n" +
+	"\x13KERNEL_OP_NS_CHANGE\x10\x04\x12\x14\n" +
+	"\x10KERNEL_OP_PTRACE\x10\x05*\xa2\x01\n" +
 	"\tFsmAction\x12\x1a\n" +
 	"\x16FSM_ACTION_UNSPECIFIED\x10\x00\x12\x16\n" +
 	"\x12FSM_ACTION_OBSERVE\x10\x01\x12\x17\n" +
@@ -2454,7 +2704,7 @@ func file_ariguard_events_v1_events_proto_rawDescGZIP() []byte {
 }
 
 var file_ariguard_events_v1_events_proto_enumTypes = make([]protoimpl.EnumInfo, 7)
-var file_ariguard_events_v1_events_proto_msgTypes = make([]protoimpl.MessageInfo, 21)
+var file_ariguard_events_v1_events_proto_msgTypes = make([]protoimpl.MessageInfo, 23)
 var file_ariguard_events_v1_events_proto_goTypes = []any{
 	(Ring)(0),               // 0: ariguard.events.v1.Ring
 	(FileOp)(0),             // 1: ariguard.events.v1.FileOp
@@ -2473,17 +2723,19 @@ var file_ariguard_events_v1_events_proto_goTypes = []any{
 	(*FileActivity)(nil),    // 14: ariguard.events.v1.FileActivity
 	(*NetworkActivity)(nil), // 15: ariguard.events.v1.NetworkActivity
 	(*CredChange)(nil),      // 16: ariguard.events.v1.CredChange
-	(*KernelActivity)(nil),  // 17: ariguard.events.v1.KernelActivity
-	(*FsmAudit)(nil),        // 18: ariguard.events.v1.FsmAudit
-	(*FileHash)(nil),        // 19: ariguard.events.v1.FileHash
-	(*WorkloadInfo)(nil),    // 20: ariguard.events.v1.WorkloadInfo
-	(*RingHealth)(nil),      // 21: ariguard.events.v1.RingHealth
-	(*FsmStateHealth)(nil),  // 22: ariguard.events.v1.FsmStateHealth
-	(*HookRecheck)(nil),     // 23: ariguard.events.v1.HookRecheck
-	(*AgentHealth)(nil),     // 24: ariguard.events.v1.AgentHealth
-	(*EventsLost)(nil),      // 25: ariguard.events.v1.EventsLost
-	nil,                     // 26: ariguard.events.v1.FsmStateHealth.EntriesEntry
-	nil,                     // 27: ariguard.events.v1.FsmStateHealth.SweptEntry
+	(*Namespaces)(nil),      // 17: ariguard.events.v1.Namespaces
+	(*KernelActivity)(nil),  // 18: ariguard.events.v1.KernelActivity
+	(*FsmAudit)(nil),        // 19: ariguard.events.v1.FsmAudit
+	(*FileHash)(nil),        // 20: ariguard.events.v1.FileHash
+	(*WorkloadInfo)(nil),    // 21: ariguard.events.v1.WorkloadInfo
+	(*RingHealth)(nil),      // 22: ariguard.events.v1.RingHealth
+	(*FsmStateHealth)(nil),  // 23: ariguard.events.v1.FsmStateHealth
+	(*HookRecheck)(nil),     // 24: ariguard.events.v1.HookRecheck
+	(*AgentHealth)(nil),     // 25: ariguard.events.v1.AgentHealth
+	(*EventsLost)(nil),      // 26: ariguard.events.v1.EventsLost
+	nil,                     // 27: ariguard.events.v1.ProcessExec.EnvEntry
+	nil,                     // 28: ariguard.events.v1.FsmStateHealth.EntriesEntry
+	nil,                     // 29: ariguard.events.v1.FsmStateHealth.SweptEntry
 }
 var file_ariguard_events_v1_events_proto_depIdxs = []int32{
 	8,  // 0: ariguard.events.v1.EventBatch.events:type_name -> ariguard.events.v1.Event
@@ -2494,34 +2746,37 @@ var file_ariguard_events_v1_events_proto_depIdxs = []int32{
 	14, // 5: ariguard.events.v1.Event.file_activity:type_name -> ariguard.events.v1.FileActivity
 	15, // 6: ariguard.events.v1.Event.network_activity:type_name -> ariguard.events.v1.NetworkActivity
 	16, // 7: ariguard.events.v1.Event.cred_change:type_name -> ariguard.events.v1.CredChange
-	17, // 8: ariguard.events.v1.Event.kernel_activity:type_name -> ariguard.events.v1.KernelActivity
-	18, // 9: ariguard.events.v1.Event.fsm_audit:type_name -> ariguard.events.v1.FsmAudit
-	19, // 10: ariguard.events.v1.Event.file_hash:type_name -> ariguard.events.v1.FileHash
-	20, // 11: ariguard.events.v1.Event.workload_info:type_name -> ariguard.events.v1.WorkloadInfo
-	24, // 12: ariguard.events.v1.Event.agent_health:type_name -> ariguard.events.v1.AgentHealth
-	25, // 13: ariguard.events.v1.Event.events_lost:type_name -> ariguard.events.v1.EventsLost
+	18, // 8: ariguard.events.v1.Event.kernel_activity:type_name -> ariguard.events.v1.KernelActivity
+	19, // 9: ariguard.events.v1.Event.fsm_audit:type_name -> ariguard.events.v1.FsmAudit
+	20, // 10: ariguard.events.v1.Event.file_hash:type_name -> ariguard.events.v1.FileHash
+	21, // 11: ariguard.events.v1.Event.workload_info:type_name -> ariguard.events.v1.WorkloadInfo
+	25, // 12: ariguard.events.v1.Event.agent_health:type_name -> ariguard.events.v1.AgentHealth
+	26, // 13: ariguard.events.v1.Event.events_lost:type_name -> ariguard.events.v1.EventsLost
 	0,  // 14: ariguard.events.v1.Header.ring:type_name -> ariguard.events.v1.Ring
 	10, // 15: ariguard.events.v1.ProcessExec.exe:type_name -> ariguard.events.v1.FileId
-	1,  // 16: ariguard.events.v1.FileActivity.op:type_name -> ariguard.events.v1.FileOp
-	10, // 17: ariguard.events.v1.FileActivity.file:type_name -> ariguard.events.v1.FileId
-	2,  // 18: ariguard.events.v1.NetworkActivity.op:type_name -> ariguard.events.v1.NetworkOp
-	3,  // 19: ariguard.events.v1.NetworkActivity.family:type_name -> ariguard.events.v1.AddressFamily
-	4,  // 20: ariguard.events.v1.KernelActivity.op:type_name -> ariguard.events.v1.KernelOp
-	5,  // 21: ariguard.events.v1.FsmAudit.action:type_name -> ariguard.events.v1.FsmAction
-	10, // 22: ariguard.events.v1.FileHash.file:type_name -> ariguard.events.v1.FileId
-	0,  // 23: ariguard.events.v1.RingHealth.ring:type_name -> ariguard.events.v1.Ring
-	26, // 24: ariguard.events.v1.FsmStateHealth.entries:type_name -> ariguard.events.v1.FsmStateHealth.EntriesEntry
-	27, // 25: ariguard.events.v1.FsmStateHealth.swept:type_name -> ariguard.events.v1.FsmStateHealth.SweptEntry
-	6,  // 26: ariguard.events.v1.HookRecheck.level:type_name -> ariguard.events.v1.RecheckLevel
-	21, // 27: ariguard.events.v1.AgentHealth.rings:type_name -> ariguard.events.v1.RingHealth
-	22, // 28: ariguard.events.v1.AgentHealth.fsm_state:type_name -> ariguard.events.v1.FsmStateHealth
-	23, // 29: ariguard.events.v1.AgentHealth.recheck:type_name -> ariguard.events.v1.HookRecheck
-	0,  // 30: ariguard.events.v1.EventsLost.ring:type_name -> ariguard.events.v1.Ring
-	31, // [31:31] is the sub-list for method output_type
-	31, // [31:31] is the sub-list for method input_type
-	31, // [31:31] is the sub-list for extension type_name
-	31, // [31:31] is the sub-list for extension extendee
-	0,  // [0:31] is the sub-list for field type_name
+	27, // 16: ariguard.events.v1.ProcessExec.env:type_name -> ariguard.events.v1.ProcessExec.EnvEntry
+	1,  // 17: ariguard.events.v1.FileActivity.op:type_name -> ariguard.events.v1.FileOp
+	10, // 18: ariguard.events.v1.FileActivity.file:type_name -> ariguard.events.v1.FileId
+	2,  // 19: ariguard.events.v1.NetworkActivity.op:type_name -> ariguard.events.v1.NetworkOp
+	3,  // 20: ariguard.events.v1.NetworkActivity.family:type_name -> ariguard.events.v1.AddressFamily
+	4,  // 21: ariguard.events.v1.KernelActivity.op:type_name -> ariguard.events.v1.KernelOp
+	17, // 22: ariguard.events.v1.KernelActivity.old_ns:type_name -> ariguard.events.v1.Namespaces
+	17, // 23: ariguard.events.v1.KernelActivity.new_ns:type_name -> ariguard.events.v1.Namespaces
+	5,  // 24: ariguard.events.v1.FsmAudit.action:type_name -> ariguard.events.v1.FsmAction
+	10, // 25: ariguard.events.v1.FileHash.file:type_name -> ariguard.events.v1.FileId
+	0,  // 26: ariguard.events.v1.RingHealth.ring:type_name -> ariguard.events.v1.Ring
+	28, // 27: ariguard.events.v1.FsmStateHealth.entries:type_name -> ariguard.events.v1.FsmStateHealth.EntriesEntry
+	29, // 28: ariguard.events.v1.FsmStateHealth.swept:type_name -> ariguard.events.v1.FsmStateHealth.SweptEntry
+	6,  // 29: ariguard.events.v1.HookRecheck.level:type_name -> ariguard.events.v1.RecheckLevel
+	22, // 30: ariguard.events.v1.AgentHealth.rings:type_name -> ariguard.events.v1.RingHealth
+	23, // 31: ariguard.events.v1.AgentHealth.fsm_state:type_name -> ariguard.events.v1.FsmStateHealth
+	24, // 32: ariguard.events.v1.AgentHealth.recheck:type_name -> ariguard.events.v1.HookRecheck
+	0,  // 33: ariguard.events.v1.EventsLost.ring:type_name -> ariguard.events.v1.Ring
+	34, // [34:34] is the sub-list for method output_type
+	34, // [34:34] is the sub-list for method input_type
+	34, // [34:34] is the sub-list for extension type_name
+	34, // [34:34] is the sub-list for extension extendee
+	0,  // [0:34] is the sub-list for field type_name
 }
 
 func init() { file_ariguard_events_v1_events_proto_init() }
@@ -2549,7 +2804,7 @@ func file_ariguard_events_v1_events_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_ariguard_events_v1_events_proto_rawDesc), len(file_ariguard_events_v1_events_proto_rawDesc)),
 			NumEnums:      7,
-			NumMessages:   21,
+			NumMessages:   23,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

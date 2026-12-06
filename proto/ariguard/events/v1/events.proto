@@ -80,6 +80,13 @@ message ProcessExec {
   // mm or the argv range could not be read; argv is empty.
   bool argv_unreadable = 5;
   FileId exe = 6;
+  // Selected variables only: LD_PRELOAD, LD_LIBRARY_PATH, GCONV_PATH.
+  map<string, string> env = 7;
+  bool env_truncated = 8;
+  // Resolved working directory at exec.
+  string cwd = 9;
+  bool cwd_truncated = 10;
+  bool cwd_unreadable = 11;
 }
 
 // OCSF 1007 Process Activity, activity Launch. The header is the new process; parent_key is the
@@ -101,13 +108,16 @@ enum FileOp {
   FILE_OP_DELETE = 3; // OCSF activity 4
   FILE_OP_RENAME = 4; // OCSF activity 5
   FILE_OP_SET_ATTRIBUTES = 5; // OCSF activity 6 (chmod, chown)
+  FILE_OP_READ_SENSITIVE = 6; // OCSF activity 2 Read; open of a watched path (shadow, SA tokens, SSH keys)
+  FILE_OP_MOUNT = 7; // OCSF activity 12
 }
 
 // OCSF 1001 File System Activity.
 message FileActivity {
   FileOp op = 1;
+  // Mount target for FILE_OP_MOUNT.
   string path = 2;
-  // Rename target.
+  // Rename target; mount source for FILE_OP_MOUNT.
   string new_path = 3;
   bool path_truncated = 4;
   bool path_unreadable = 5;
@@ -115,6 +125,9 @@ message FileActivity {
   uint32 flags = 6;
   uint32 mode = 7;
   FileId file = 8;
+  string fs_type = 9;
+  // MS_* flags.
+  uint64 mount_flags = 10;
 }
 
 enum NetworkOp {
@@ -163,6 +176,20 @@ enum KernelOp {
   KERNEL_OP_MODULE_LOAD = 1; // OCSF 1002 Kernel Extension Activity, Load
   KERNEL_OP_MODULE_UNLOAD = 2; // OCSF 1002 Kernel Extension Activity, Unload
   KERNEL_OP_BPF_PROG_LOAD = 3; // OCSF 1003 Kernel Activity, Create
+  KERNEL_OP_NS_CHANGE = 4; // OCSF 1003 Kernel Activity; setns, unshare, nsenter
+  KERNEL_OP_PTRACE = 5; // OCSF 1003 Kernel Activity; ptrace attach and /proc/<pid>/mem access
+}
+
+// Namespace inode numbers; 0 when not read.
+message Namespaces {
+  uint32 mnt = 1;
+  uint32 pid = 2;
+  uint32 net = 3;
+  uint32 uts = 4;
+  uint32 ipc = 5;
+  uint32 user = 6;
+  uint32 cgroup = 7;
+  uint32 time = 8;
 }
 
 // OCSF 1002 Kernel Extension Activity or 1003 Kernel Activity, by op.
@@ -173,6 +200,13 @@ message KernelActivity {
   // finit_module file.
   string path = 3;
   uint32 bpf_prog_type = 4;
+  Namespaces old_ns = 5;
+  Namespaces new_ns = 6;
+  // Process being traced or accessed.
+  bytes target_key = 7;
+  uint32 target_pid = 8;
+  // PTRACE_MODE_* bits.
+  uint32 ptrace_mode = 9;
 }
 
 enum FsmAction {

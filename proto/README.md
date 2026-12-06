@@ -20,3 +20,6 @@ Versioning: a `v1` package only grows. Never renumber or retype a field; a remov
 value becomes `reserved`. An incompatible change is a new `v2` package next to `v1`.
 
 `agent/internal/schema` fails when a field the sensor produces has no field in `events.v1`.
+
+[docs/scenario-events.md](../docs/scenario-events.md) maps every attack scenario of the EDR plan to
+the events it produces; a new scenario or event type updates it.
