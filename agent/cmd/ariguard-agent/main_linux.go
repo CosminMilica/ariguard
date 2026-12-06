@@ -19,6 +19,8 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/CosminMilica/ariguard/agent/internal/audit"
+	"github.com/CosminMilica/ariguard/agent/internal/fsmgc"
+	"github.com/CosminMilica/ariguard/agent/internal/fsmgc/statemap"
 	"github.com/CosminMilica/ariguard/agent/internal/learn"
 	"github.com/CosminMilica/ariguard/agent/internal/learn/learnring"
 	"github.com/CosminMilica/ariguard/agent/internal/loader"
@@ -59,7 +61,7 @@ func run(log *slog.Logger) error {
 	}
 	defer closeOut()
 
-	obj, err := loader.Load(cfg.objectPath, log)
+	obj, err := loader.Load(cfg.objectPath, log, loader.WithStateCapacity(uint32(cfg.stateCapacity)))
 	if err != nil {
 		return err
 	}
@@ -121,10 +123,18 @@ func run(log *slog.Logger) error {
 	}
 
 	pods := newPods(cfg, node, con, podmap.Map{M: obj.Maps.Pods}, podmeta.NewClient, rn.Go, log)
+	sweeper := &fsmgc.Sweeper{M: statemap.Map{State: obj.Maps.State, RuleMap: obj.Maps.Rules}, Now: statemap.Now, Log: log}
+	if statemap.HostPIDNamespace() {
+		sweeper.Alive = statemap.Alive
+	} else {
+		log.Warn("not in the host PID namespace: state of exited processes is reclaimed only when its window expires")
+	}
 	met := &metricsComponent{addr: cfg.metricsAddr, health: health, track: rn.Go, log: log, reader: metricmap.Reader{
 		M: obj.Maps.Metrics, Pods: obj.Maps.Pods, State: obj.Maps.State,
 		Names: &names, Resolver: pods.resolver, Node: node, Progs: progs, Recheck: obj.Recheck(),
+		StateStats: sweeper.Stats,
 	}}
+	sweep := &sweepComponent{sweeper: sweeper, every: sweepInterval, track: rn.Go, log: log}
 	lrn := &learnComponent{
 		enabled: cfg.learn, k8s: pods.enabled, window: cfg.learnWindow, con: con, pods: pods.resolver,
 		gate: podmap.Map{M: obj.Maps.LearnPods}, attach: obj.AttachLearn,
@@ -133,7 +143,7 @@ func run(log *slog.Logger) error {
 		},
 		node: node, track: rn.Go, log: log,
 	}
-	if err := rn.Start(ctx, pods, met, lrn); err != nil {
+	if err := rn.Start(ctx, pods, sweep, met, lrn); err != nil {
 		return err
 	}
 

@@ -45,6 +45,10 @@ agent:
   # push`), and put the public key here. Empty = no verification (backward-compatible).
   policySigning:
     publicKey: ""
+  # FSM state map entries: chains in progress, one per pod (cgroup rules) or process (process rules).
+  # When full, a new chain is audited as state_full instead of evicting one in progress (S.4); watch
+  # ariguard_fsm_state_entries against ariguard_fsm_state_capacity. About 100 bytes per entry.
+  fsmStateCapacity: 16384
   # Own PriorityClass so the agent is scheduled (and kept) ahead of workloads on every node.
   priorityClass:
     create: true

@@ -17,7 +17,7 @@ use ariguard_common::{
     PATTERN_LEN, RULE_NONE, SCOPE_PROCESS, STATE_INITIAL,
 };
 use aya_ebpf::{
-    btf_maps::{Array, LruHashMap, PerCpuArray, RingBuf},
+    btf_maps::{Array, HashMap, LruHashMap, PerCpuArray, RingBuf},
     helpers::{
         bpf_get_current_cgroup_id, bpf_get_current_comm, bpf_get_current_pid_tgid,
         bpf_ktime_get_ns, bpf_probe_read_kernel, bpf_probe_read_kernel_str_bytes,
@@ -83,8 +83,10 @@ static AG_TRANSITIONS: Array<Transition, { MAX_TRANSITIONS as usize }> = Array::
 static AG_BINDINGS: Array<HookBindings, { ariguard_common::NUM_HOOKS as usize }> = Array::new();
 
 #[btf_map]
-static AG_STATE: LruHashMap<FsmKey, FsmState, { ariguard_common::MAX_TRACKED_WORKLOADS as usize }> =
-    LruHashMap::new();
+// Not an LRU: a flood of processes advancing a process-scoped rule evicted in-progress chains (S.4).
+// When full, a new chain is not tracked; the agent sweeps dead entries and reports a full map.
+static AG_STATE: HashMap<FsmKey, FsmState, { ariguard_common::MAX_TRACKED_WORKLOADS as usize }> =
+    HashMap::new();
 
 #[btf_map]
 static AG_AUDIT: RingBuf<AuditRecord, AUDIT_RING_BYTES> = RingBuf::new();

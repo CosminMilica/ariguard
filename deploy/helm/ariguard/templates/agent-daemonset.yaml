@@ -45,6 +45,7 @@ spec:
             - --bundle=/opt/ariguard/policy.bin
             - --metrics-addr=:9102
             - --protected-namespaces={{ include "ariguard.agentNamespace" . }},{{ .Release.Namespace }}
+            - --fsm-state-capacity={{ int .Values.agent.fsmStateCapacity }}
             {{- if .Values.agent.enforce }}
             - --enforce
             {{- end }}
