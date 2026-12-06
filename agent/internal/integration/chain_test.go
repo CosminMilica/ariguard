@@ -103,6 +103,8 @@ func runSteps(steps []string) {
 			_ = unix.Mount("none", "/nonexistent-ariguard", "", unix.MS_PRIVATE, "")
 		case "memfd": // -> HookMemfdCreate
 			_, _ = unix.MemfdCreate("ariguard", 0)
+		case "memfd-flood": // memfd-flood:<n> -> n short-lived processes, one memfd_create each
+			memfdFlood(int(parseNum(arg)))
 		case "execve": // -> HookExecve; see execStep for shell/no-arg forms
 			execStep(arg)
 		case "sleep": // let a detection window expire
@@ -252,6 +254,34 @@ func raceOpen(arg string) {
 
 // connectUnix issues an AF_UNIX connect so sys_enter_connect sees a sockaddr_un
 // whose sun_path is path. The connect itself usually fails (no listener).
+// memfdFlood forks n children that each call memfd_create and exit, so every child is a new tgid
+// advancing a process-scoped rule (S.4). A raw clone with signals blocked keeps it fast; the child
+// makes only raw syscalls.
+func memfdFlood(n int) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	var all, old unix.Sigset_t
+	for i := range all.Val {
+		all.Val[i] = ^all.Val[i]
+	}
+	_ = unix.PthreadSigmask(unix.SIG_BLOCK, &all, &old)
+	defer func() { _ = unix.PthreadSigmask(unix.SIG_SETMASK, &old, nil) }()
+	name, _ := unix.BytePtrFromString("flood")
+	for range n {
+		pid, _, errno := syscall.RawSyscall6(unix.SYS_CLONE, uintptr(unix.SIGCHLD), 0, 0, 0, 0, 0)
+		if errno != 0 {
+			fmt.Fprintln(os.Stderr, "clone:", errno)
+			os.Exit(2)
+		}
+		if pid == 0 {
+			_, _, _ = syscall.RawSyscall(unix.SYS_MEMFD_CREATE, uintptr(unsafe.Pointer(name)), 0, 0)
+			_, _, _ = syscall.RawSyscall(unix.SYS_EXIT_GROUP, 0, 0, 0)
+		}
+		var ws unix.WaitStatus
+		_, _ = unix.Wait4(int(pid), &ws, 0, nil)
+	}
+}
+
 func connectUnix(path string) {
 	fd, err := unix.Socket(unix.AF_UNIX, unix.SOCK_STREAM, 0)
 	if err != nil {
@@ -447,12 +477,12 @@ func setup(t *testing.T) *harness {
 
 // loadObject skips (or fails under ARIGUARD_REQUIRE_OBJECT) without root, then
 // loads the BPF object. Shared by setup() and the behavioral gate.
-func loadObject(t *testing.T) *loader.Object {
+func loadObject(t *testing.T, opts ...loader.Option) *loader.Object {
 	t.Helper()
 	requireRoot(t)
 	root := repoRoot(t)
 	objPath := envOr("ARIGUARD_OBJECT", filepath.Join(root, "bin", "ariguard.bpf.o"))
-	obj, err := loader.Load(objPath, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	obj, err := loader.Load(objPath, slog.New(slog.NewTextHandler(io.Discard, nil)), opts...)
 	if err != nil {
 		t.Fatalf("load: %v", err)
 	}

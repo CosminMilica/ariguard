@@ -73,6 +73,11 @@ func Load(path string, log *slog.Logger, opts ...Option) (*Object, error) {
 	if err != nil {
 		return nil, fmt.Errorf("parse object %s: %w", path, err)
 	}
+	if o.stateCapacity > 0 {
+		if m, ok := spec.Maps[MapState]; ok {
+			m.MaxEntries = o.stateCapacity
+		}
+	}
 	lsmNames := prepareSpec(spec)
 	if len(lsmNames) > 0 {
 		if o.withoutLSM || !bpfLSMActive() {
@@ -170,7 +175,13 @@ func dropMissingLSM(spec *ebpf.CollectionSpec, lsmNames []string) map[string]str
 type Option func(*loadOptions)
 
 type loadOptions struct {
-	withoutLSM bool
+	withoutLSM    bool
+	stateCapacity uint32
+}
+
+// WithStateCapacity sizes AG_STATE, the FSM state map, to n entries; 0 keeps the object's size.
+func WithStateCapacity(n uint32) Option {
+	return func(o *loadOptions) { o.stateCapacity = n }
 }
 
 // WithoutLSM loads no BPF LSM program, as on a kernel without BPF LSM: no -EPERM deny and no

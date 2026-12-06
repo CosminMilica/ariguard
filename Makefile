@@ -1,5 +1,5 @@
 .PHONY: image kind-load help dev-up kubeconfig dev-down build build-bpf build-agent build-go build-compiler proto golden deploy load-policy demo-escape test fmt clean \
-	cover ci ci-hygiene ci-unit ci-contract ci-bpf ci-kernel ci-kernel-host compile-gen ci-rulegen ci-rulegen-host ci-e2e ci-security \
+	cover ci ci-hygiene ci-unit ci-scenarios ci-contract ci-bpf ci-kernel ci-kernel-host compile-gen ci-rulegen ci-rulegen-host ci-e2e ci-security \
 	ci-helm ci-helm-install ci-version chart-package verifier-baseline verifier-baseline-ci
 
 help: ## Show this help
@@ -133,7 +133,8 @@ COVER_MIN := 80.0
 COVER_EXCLUDE := agent/cmd/ariguard-agent agent/cmd/ariguard-bench agent/internal/loader \
 	agent/internal/audit/ringbuf agent/internal/policy/kmap \
 	agent/internal/metrics/metricmap agent/internal/podsync/podmap \
-	agent/internal/learn/learnring agent/internal/telemetry/sensor control-plane/cmd/ariguard-ctl
+	agent/internal/learn/learnring agent/internal/telemetry/sensor \
+	agent/internal/fsmgc/statemap control-plane/cmd/ariguard-ctl
 COVER_DIR := bin/cover
 
 cover: ## Per-package coverage gate: Go + Python >= $(COVER_MIN)%
@@ -151,9 +152,14 @@ cover: ## Per-package coverage gate: Go + Python >= $(COVER_MIN)%
 	cd compiler && $(PYTHON) -m pytest -q --cov=ariguard_compiler --cov-report=term --cov-fail-under=80 || fail=1; \
 	exit $$fail
 
-ci-unit: test cover ## G1: unit tests + coverage gate
+ci-unit: test cover ci-scenarios ## G1: unit tests + coverage gate
 	$(PYTHON) -m pytest tests/meta
 	python3 testdata/scripts/check_audit.py --self-test
+
+ci-scenarios: ## Robot scenarios: dry run (syntax, keywords, arguments; nothing executes)
+	$(PYTHON) -m robot --dryrun --pythonpath tests/scenarios/lib \
+		--prerunmodifier tests/scenarios/quarantine.py --skiponfailure quarantined \
+		--output NONE --report NONE --log NONE tests/scenarios
 
 ci-contract: golden ## G2: generated artifacts fresh, contracts unbroken
 	git diff --exit-code -- testdata/golden

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/CosminMilica/ariguard/agent/internal/responder"
+	"github.com/CosminMilica/ariguard/pkg/fsm"
 )
 
 func parse(t *testing.T, env map[string]string, args ...string) (config, error) {
@@ -26,6 +27,7 @@ func TestParseConfigDefaults(t *testing.T) {
 		objectPath: "o.bpf", bundlePath: "p.bin", auditOut: "-",
 		isolate: responder.ModeOff, isolateFallback: responder.FallbackOff,
 		policySync: true, learnWindow: 10 * time.Second, protectedNS: "ariguard-system",
+		stateCapacity: uint(fsm.MaxTrackedWorkloads),
 	}
 	if c != want {
 		t.Errorf("got %+v, want %+v", c, want)
@@ -38,7 +40,7 @@ func TestParseConfigAllFlags(t *testing.T) {
 		"--enforce", "--deny", "--metrics-addr", ":9102", "--bpf-stats", "--sink-url", "http://c:8080",
 		"--isolate", "dryrun", "--isolate-fallback", "evict", "--policy-sync=false",
 		"--policy-pubkey", "k.pub", "--learn", "--learn-window", "3s", "--telemetry", "ev.bpf.o",
-		"--protected-namespaces", "ariguard,ariguard-agent")
+		"--protected-namespaces", "ariguard,ariguard-agent", "--fsm-state-capacity", "65536")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +49,7 @@ func TestParseConfigAllFlags(t *testing.T) {
 		enforce: true, deny: true, metricsAddr: ":9102", bpfStats: true, sinkURL: "http://c:8080",
 		authToken: "from-env", isolate: responder.ModeDryRun, isolateFallback: responder.FallbackEvict,
 		policyPubkey: "k.pub", learn: true, learnWindow: 3 * time.Second, telemetry: "ev.bpf.o",
-		protectedNS: "ariguard,ariguard-agent",
+		protectedNS: "ariguard,ariguard-agent", stateCapacity: 65536,
 	}
 	if c != want {
 		t.Errorf("got %+v, want %+v", c, want)
@@ -75,6 +77,8 @@ func TestParseConfigErrors(t *testing.T) {
 		"bad fallback":     {args: []string{"--object", "o", "--bundle", "b", "--isolate-fallback", "x"}, flag: "--isolate-fallback"},
 		"unknown flag":     {args: []string{"--nope"}},
 		"bad learn-window": {args: []string{"--object", "o", "--bundle", "b", "--learn-window", "soon"}},
+		"zero capacity":    {args: []string{"--object", "o", "--bundle", "b", "--fsm-state-capacity", "0"}, flag: "--fsm-state-capacity"},
+		"huge capacity":    {args: []string{"--object", "o", "--bundle", "b", "--fsm-state-capacity", "4294967296"}, flag: "--fsm-state-capacity"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := parse(t, nil, tc.args...)

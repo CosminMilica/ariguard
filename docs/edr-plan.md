@@ -265,7 +265,7 @@ Every new hook, rule and event type is reviewed against this table.
 |---|---|---|---|
 | TOCTOU: eBPF cannot take kernel locks; read data after the kernel copied it | FSM matches `sys_enter_*` **user** pointers; with BPF LSM, `file_open` / `bprm_check_security` / `socket_connect` / `unix_stream_connect` re-check them on the kernel's copy ([S.2](s2-toctou-recheck.md)) | kernels without BPF LSM; AF_UNIX datagram sockets | S.2 |
 | Page faults: paged-out user memory is unreadable | the path hooks audit a failed read as `unreadable` (S.1); with BPF LSM the re-check matches the kernel's copy, so the rule still applies (S.2) | without BPF LSM: a path in an untouched page (fresh `mmap`) evades the rule, visibly | S.1, S.2 |
-| Event overload: missed, lost, overwritten events | per-CPU sequence numbers on every ring, gaps reported by the agent (`events_lost`, `ariguard_events_lost_total`); kill and deny records in their own ring `AG_AUDIT_PRIO`; drop alerts ([S.3](s3-event-loss.md)); `AG_STATE` is an LRU | a loop of deny hits can fill the priority ring; many processes can evict an in-progress chain | S.3, S.4 |
+| Event overload: missed, lost, overwritten events | per-CPU sequence numbers on every ring, gaps reported by the agent (`events_lost`, `ariguard_events_lost_total`); kill and deny records in their own ring `AG_AUDIT_PRIO`; drop alerts ([S.3](s3-event-loss.md)); `AG_STATE` is a `HASH` with an agent sweep and a full-map gauge (S.4) | a loop of deny hits can fill the priority ring | S.3, S.4 |
 | Truncation: 512 B stack vs 4,096 B paths | 31-byte prefix; with BPF LSM matched on `d_path` (open, exec) or the server's bound name (unix connect) | without BPF LSM: `//`, `/./`, relative + `dirfd`, symlinks bypass a path predicate; exec of a symlinked name | S.2 |
 | Instruction limits | separate programs, verifier gate (E0.1) | covered | — |
 | Probes not invoked (kretprobe limit) | no kprobes/kretprobes | covered while `ev_*` uses fexit, not kretprobe | — |
@@ -279,7 +279,7 @@ untrusted).
 | S.1 (#93) | Unreadable user memory is visible: a failed path/sockaddr read on a hook with bindings emits an `unreadable` audit record + `ariguard_read_failures_total`, never a silent non-match | P0 | 2 |
 | S.2 (#94) | Decide on kernel-copied arguments: re-check pointer predicates in LSM hooks (`file_open`, `bprm_check_security`, `socket_connect`, `unix_stream_connect`) with `bpf_d_path`; also makes unreadable paths enforceable; mount bindings are scalar-only | P0 | 8 |
 | S.3 (#95) | Detect event loss: per-CPU sequence numbers, gap counter in the agent, separate ring for kill/deny records, drop alert | P1 | 3 |
-| S.4 (#96) | FSM state eviction under process flood: occupancy metric, flood test, mitigation | P1 | 2 |
+| S.4 (#96) | FSM state under a process flood: `AG_STATE` LRU → `HASH` (an LRU let 4x capacity of short processes evict a chain), agent sweep of exited/expired entries, occupancy and full-map metrics ([measurements](spikes/s4-state-flood.md)) | P1 | 2 |
 
 Rules for new code:
 - Decide where the kernel already holds its own copy (LSM, `tp_btf`, `fentry`/`fexit`), not on

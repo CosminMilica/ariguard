@@ -98,6 +98,9 @@ fi
 [[ $(kubectl get namespace "$AGENT_NS" -o jsonpath='{.metadata.labels.pod-security\.kubernetes\.io/enforce}') == privileged ]] ||
   fail "$AGENT_NS is not labeled privileged"
 
+# helm --wait counts a DaemonSet ready at desired - maxUnavailable, which is 0 on one node.
+kubectl -n "$AGENT_NS" rollout status daemonset/ariguard-agent --timeout=3m || fail "agent rollout"
+
 pod=$(kubectl -n "$AGENT_NS" get pod -l app.kubernetes.io/name=ariguard-agent -o jsonpath='{.items[0].metadata.name}')
 for path in healthz readyz; do
   out=$(kubectl get --raw "/api/v1/namespaces/$AGENT_NS/pods/$pod:9102/proxy/$path") || fail "agent /$path: $out"
