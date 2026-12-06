@@ -1,0 +1,2 @@
+# AWS account ids where safety:cloud-lab scenarios may run, one per line (tests/scenarios/safety.py).
+# Empty: cloud-lab is refused everywhere.

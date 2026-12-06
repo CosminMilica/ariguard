@@ -15,6 +15,12 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 
+# OpenTofu
+.terraform/
+*.tfstate
+*.tfstate.*
+/deploy/lab/aws/baseline/.build/
+
 # eBPF build artifacts
 *.bpf.o
 
