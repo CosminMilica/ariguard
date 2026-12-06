@@ -55,8 +55,9 @@ The Helm value `agent.prometheusRule.enabled` adds a `PrometheusRule`: `AriGuard
 
 - Drops at the end of a burst become a gap only when that CPU sends its next record; until then
   only the drop counter shows them.
-- A loop that triggers a deny rule can still fill the priority ring. A per-rule rate limit belongs
-  with S.4.
+- A loop that triggers a deny rule can still fill the priority ring: each refused syscall takes
+  two records (the transition and the LSM refusal), so ~370 per drain. A per-rule rate limit
+  belongs with S.4.
 - `AG_LEARN` (learn mode) has no sequence numbers.
 - The `exec` ring is counted only when telemetry is on (`--telemetry`).
 
