@@ -5,7 +5,7 @@
 > **In-kernel, zero-allocation threat mitigation.**
 > AriGuard recognizes *multi-stage* attacks as they unfold inside the Linux kernel and blocks the critical step **synchronously** — before the payload completes.
 
-[![CI](https://github.com/CosminMilica/ariguard/actions/workflows/ci.yml/badge.svg)](https://github.com/CosminMilica/ariguard/actions/workflows/ci.yml)
+[![CI](https://github.com/CosminMilica/ariguard/actions/workflows/release.yml/badge.svg?branch=main)](https://github.com/CosminMilica/ariguard/actions/workflows/release.yml)
 [![status](https://img.shields.io/badge/status-active-brightgreen)](#status)
 [![mitigation](https://img.shields.io/badge/mitigation-kill%20%2B%20eBPF%20LSM%20deny-ff6b35)](docs/how-it-works.md#2-dynamic-escalating-mitigation)
 [![data plane](https://img.shields.io/badge/data%20plane-Rust%20%2B%20Aya-dea584)](docs/deployment.md#technology-stack)

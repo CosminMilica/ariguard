@@ -1,8 +1,9 @@
 name: Release
 
-# Build the three images and push them to GHCR (public). Separate from ci.yml,
-# so it never gates PRs. Images are linux/amd64 (CI runners); multi-arch is a
-# future enhancement (see deploy/PACKAGING.md).
+# Build the three images and push them to GHCR (public). CI runs first on the same commit and
+# nothing is published unless it passes; a tag also waits for approval in the `release`
+# environment (P.2). Images are linux/amd64 (CI runners); multi-arch is a future enhancement
+# (see deploy/PACKAGING.md).
 
 on:
   push:
@@ -10,20 +11,34 @@ on:
     tags: ["v*"]
   workflow_dispatch:
 
-permissions:
-  contents: read
-  packages: write
+permissions: {}
+
+# Must differ from the CI group: CI runs inside this workflow and the same group would deadlock.
+concurrency:
+  group: release-publish-${{ github.ref }}
+  cancel-in-progress: false
 
 env:
   REGISTRY: ghcr.io/cosminmilica
 
 jobs:
+  ci:
+    name: CI
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
   images:
     name: Build & push images
+    needs: ci
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    environment: ${{ github.ref_type == 'tag' && 'release' || '' }}
+    permissions:
+      contents: read
+      packages: write
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Check version
         env:
           REF_NAME: ${{ github.ref_name }}
@@ -40,7 +55,10 @@ jobs:
       - name: Build agent artifacts (bpf object + binary; policy.bin is committed)
         run: make build-bpf build-agent
       - name: Log in to GHCR
-        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+        run: echo "$TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
       - name: Build + push
         env:
           REF_NAME: ${{ github.ref_name }}
@@ -67,7 +85,7 @@ jobs:
       - name: Package chart
         if: github.ref_type == 'tag'
         run: make chart-package
-      - uses: actions/upload-artifact@v7.0.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: github.ref_type == 'tag'
         with:
           name: helm-chart
