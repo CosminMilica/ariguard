@@ -45,8 +45,10 @@ The raw `deploy/k8s` kustomize stays for quick local dev; Helm is the shipped pa
 
 ## 2. CI — build + push to GHCR (`.github/workflows/release.yml`)
 
-Triggers: push to `main`, tags `v*`, and manual `workflow_dispatch`.
-`permissions: { contents: read, packages: write }`.
+Triggers: push to `main`, tags `v*`, and manual `workflow_dispatch`. Each run first calls
+`ci.yml` on the same commit; images are built only if CI passes, and a tag also waits for a
+reviewer in the `release` environment. `permissions: {}` at the top; the image job gets
+`contents: read` + `packages: write`.
 
 Steps:
 1. Build the BPF object + agent binary + golden (bpf-linker, as the e2e job does); the `.bpf.o` is arch-independent BPF bytecode, the Go binary is per-arch.
@@ -62,7 +64,7 @@ Optional on `v*` tags: `helm package` + `helm push` the chart as an **OCI artifa
 ## 3. Open points (thought-through)
 - **Versioning**: the `VERSION` file is the single source. The Makefile, image tags and the chart `version`/`appVersion` follow it; `make ci-version` fails on drift. `edge` tracks `main`; there is no `latest`.
 - **Agent multi-arch**: build the Go binary per target arch inside buildx; copy the shared `.bpf.o`. (Agent image today is single-arch via `make image`; the release job uses buildx instead.)
-- **Keep CI green**: `release.yml` is separate from `ci.yml`; it does not gate PRs (runs on main/tags).
+- **Gate on CI**: `release.yml` runs `ci.yml` first and publishes nothing from a red commit; PRs run `ci.yml` directly.
 - **Local dev unchanged**: `make image` / kind-load / kustomize still work for the VM loop.
 
 ## CI tests (simple, not heavy gates)

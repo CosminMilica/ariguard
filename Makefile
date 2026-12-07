@@ -203,6 +203,8 @@ verifier-baseline-ci: ## Rewrite the verifier baseline from the verifier-* artif
 
 GEN_SIGMA_DIR := compiler/rules/sigma/generated
 GEN_BUNDLE    := $(CURDIR)/bin/gen.bin
+# sudo -E drops these on the GitHub runners, so ci-rulegen-host passes them through `sudo env`.
+GATE_ENV      := ARIGUARD_GEN_BUNDLE=$(GEN_BUNDLE) ARIGUARD_REQUIRE_GATE=1
 
 # compile-gen builds GEN_BUNDLE from the generated Sigma rules, skipping when the
 # directory holds none yet (the behavioral gate then no-ops on the missing bundle).
@@ -216,10 +218,10 @@ compile-gen:
 	fi
 
 ci-rulegen: compile-gen ## G10: compile generated Sigma rules, then run the behavioral gate in-kernel (vimto; needs bin/ariguard.bpf.o)
-	$(OBJECT_ENV) ARIGUARD_GEN_BUNDLE=$(GEN_BUNDLE) vimto -kernel :$(KERNEL) -- go test -tags integration -run TestBehavioralGate -count=1 -v ./agent/internal/integration
+	$(OBJECT_ENV) $(GATE_ENV) vimto -kernel :$(KERNEL) -- go test -tags integration -run TestBehavioralGate -count=1 -v ./agent/internal/integration
 
 ci-rulegen-host: compile-gen ## G10: compile generated Sigma rules, then run the behavioral gate on the running kernel (sudo; needs bin/ariguard.bpf.o)
-	$(OBJECT_ENV) ARIGUARD_GEN_BUNDLE=$(GEN_BUNDLE) go test -exec 'sudo -E' -tags integration -run TestBehavioralGate -count=1 -v ./agent/internal/integration
+	go test -exec 'sudo env $(OBJECT_ENV) $(GATE_ENV)' -tags integration -run TestBehavioralGate -count=1 -v ./agent/internal/integration
 
 ci-e2e: build-bpf build-agent golden ## G5: detect + enforce end-to-end on the kind cluster (in the VM; needs a kill-capable BPF object)
 	ARIGUARD_REQUIRE_E2E=1 go test -tags e2e -count=1 -v -timeout 40m ./test/e2e

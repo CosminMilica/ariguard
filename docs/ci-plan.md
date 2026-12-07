@@ -41,10 +41,20 @@ The repo is public, so everything runs on free GitHub tiers. No paid runners or 
 | G5 e2e | `ci-e2e` | `go test ./test/e2e` on kind, directly on the runner kernel: detect + enforce exit checks, plus `TestIsolation` (quarantine label + deny-all NetworkPolicy via the isolate overlay) | yes |
 | G6 security | `ci-security` | `govulncheck`, `cargo deny check`, `pip-audit`, `gitleaks` (full history) | yes |
 | G8 helm | `ci-helm`, `ci-helm-install` | chart lints and renders valid manifests; defaults refuse to render without a token and policy key, `dev=true` renders detect-only; installs production-style (generated token and key, detect-only) on kind with PSA `baseline` as the cluster default: console in a `restricted` namespace, agent in its own `privileged` namespace, agent `/readyz` OK, console sees the agent | yes |
+| G10 rule-gen | `ci-rulegen`, `ci-rulegen-host` | every generated Sigma rule compiles and, in-kernel, detects its attack driver and stays silent on the benign twin; `ARIGUARD_REQUIRE_GATE` turns a skip (no bundle, no drivers) into a failure | yes |
 | G7 perf | — | latency + memory-vs-process (EVAL-4.1/4.2) | later, nightly only |
 
-Triggers: every PR, push to `main`, nightly at 03:00 UTC (catches new kernels/advisories), manual.
-Superseded PR runs are cancelled. Artifacts (BPF object, e2e audit) are uploaded on failure.
+Triggers: every PR and manual runs start `ci.yml`; pushes to `main` and `v*` tags run it inside
+`release.yml` (below). Superseded PR runs are cancelled. Artifacts (BPF object, e2e audit) are
+uploaded on failure.
+
+### Release gate (P.2)
+
+`release.yml` calls `ci.yml` on the same commit and builds images only when every gate passed:
+`edge` from `main`, `X.Y.Z` from a tag. Tag publishes also wait for a reviewer in the `release`
+environment. Jobs get the least permissions they need (`contents: read`, plus `packages: write`
+for the image job). Actions are pinned by commit SHA (`@<sha> # vX.Y.Z`, kept current by
+Dependabot) and helm comes from a pinned release checked against its sha256.
 
 ## Kernel matrix (G4)
 
@@ -78,8 +88,9 @@ Phase 2 LSM tests need `lsm=...,bpf` on the cmdline, which the runner can't set:
 
 ```
 .github/
-├── actions/setup/            composite: Go + optional Rust/bpf-linker/Python
+├── actions/setup/            composite: Go + optional Rust/bpf-linker/Python/helm
 ├── workflows/ci.yml          pipeline: checks → Build BPF → kernel matrix + e2e → CI
+├── workflows/release.yml     ci.yml on the same commit → images to GHCR (tags: release environment)
 └── dependabot.yml            gomod, cargo, pip, actions (weekly, grouped)
 .golangci.yml                 default linters, includes the integration tag
 .vimto.toml                   kernel VM config for G4
@@ -89,6 +100,7 @@ pkg/fsm/btf_test.go           G3: ABI vs object BTF
 agent/internal/loader/object_test.go       G3: program contract + insn budget
 agent/internal/integration/chain_test.go   G4: chains in a child cgroup, asserts AG_AUDIT
 agent/internal/integration/verifier_test.go G4: verifier stats per program + budget gate
+agent/internal/integration/gate_test.go    G10: generated rules vs their attack and benign drivers
 testdata/verifier/baseline.json            G4: committed verifier cost per pinned kernel
 testdata/scripts/verifier-table.sh         G4: program × kernel verifier table for the run summary
 testdata/scripts/helm-kind-install.sh      G8: chart install on kind with PSA baseline as the default
