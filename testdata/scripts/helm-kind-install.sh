@@ -2,8 +2,9 @@
 # P.6: install the chart on a kind cluster whose default Pod Security level is baseline. The release
 # namespace is labeled restricted, so the console must pass restricted; the agent namespace must
 # carry its own privileged labels. Installs production-style (P.7): a generated token and policy key,
-# policy sync on, detect-only. Expects the images ariguard-agent, ariguard-console-backend and
-# ariguard-console-frontend tagged $TAG in the local docker (make ci-helm-install builds them).
+# policy sync on, detect-only. Then a dev install runs the rulegen CronJob once. Expects the images
+# ariguard-agent, ariguard-console-backend, ariguard-console-frontend and ariguard-rulegen tagged
+# $TAG in the local docker (make ci-helm-install builds them).
 set -euo pipefail
 
 CLUSTER=${CLUSTER:-ariguard-psa}
@@ -84,7 +85,7 @@ fi
 grep -q 'violates PodSecurity "baseline' "$work/probe.err" || fail "unexpected probe error: $(cat "$work/probe.err")"
 kubectl delete namespace psa-probe --wait=false
 
-for img in ariguard-agent ariguard-console-backend ariguard-console-frontend; do
+for img in ariguard-agent ariguard-console-backend ariguard-console-frontend ariguard-rulegen; do
   kind load docker-image "$img:$TAG" --name "$CLUSTER"
 done
 
@@ -142,4 +143,19 @@ helm uninstall ariguard -n "$NS" --wait --timeout 3m
 if kubectl get namespace "$AGENT_NS" -o jsonpath='{.status.phase}' 2>/dev/null | grep -q Active; then
   kubectl wait --for=delete "namespace/$AGENT_NS" --timeout=120s || fail "$AGENT_NS left behind after uninstall"
 fi
-echo "PASS: chart installs production-style under PSA baseline default, console restricted, agent privileged"
+
+# rulegen pushes unsigned bundles, so it cannot run next to a policy key: a dev install, one run.
+helm install ariguard "$root/deploy/helm/ariguard" -n "$NS" \
+  --set image.registry=docker.io/library --set image.tag="$TAG" --set image.pullPolicy=Never \
+  --set dev=true --set auth.token="$token" --set rulegen.enabled=true \
+  --wait --timeout 6m >/dev/null || fail "helm install with rulegen"
+kubectl -n "$NS" create job rulegen-ci --from=cronjob/ariguard-rulegen
+if ! kubectl -n "$NS" wait --for=condition=complete job/rulegen-ci --timeout=5m; then
+  kubectl -n "$NS" describe pods -l job-name=rulegen-ci >&2 || true
+  kubectl -n "$NS" logs -l job-name=rulegen-ci --tail=50 >&2 || true
+  fail "rulegen job did not complete"
+fi
+echo "rulegen job completed"
+helm uninstall ariguard -n "$NS" --wait --timeout 3m
+
+echo "PASS: chart installs production-style under PSA baseline default, console restricted, agent privileged; rulegen runs"

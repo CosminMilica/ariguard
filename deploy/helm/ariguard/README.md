@@ -105,6 +105,7 @@ helm upgrade ariguard deploy/helm/ariguard -n ariguard --reuse-values \
 | `agent.image` | `ariguard-agent` | agent image name |
 | `agent.enforce` | `false` | `false` = observe only; `true` = kill at the terminal step |
 | `agent.deny` | `false` | `true` = refuse deny-action syscalls with `-EPERM` via BPF LSM where a hook exists (needs `enforce` + a kernel with BPF LSM; kill fallback otherwise) |
+| `agent.telemetry` | `false` | `true` = load the `ev_*` object from the image and log exec events (experimental, E0.3) |
 | `agent.isolate` | `"off"` | `off` \| `dryrun` \| `on` → appends `--isolate=<mode>`; `on` quarantines a pod after a confirmed terminal mitigation (label + deny-all NetworkPolicy), `dryrun` labels only. NetworkPolicy enforcement is done by the CNI (Cilium/Calico); see `agent.isolateFallback` for CNIs that don't |
 | `agent.isolateFallback` | `"off"` | `off` \| `evict` → appends `--isolate-fallback=<mode>`; `evict` deletes a quarantined pod to cut its network on CNIs that ignore NetworkPolicy (e.g. kindnet). Destructive; only with `isolate: on` |
 | `agent.sinkUrl` | `""` | where the agent pushes audit; empty + console on → the console backend svc |

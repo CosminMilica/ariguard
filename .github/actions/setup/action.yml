@@ -26,6 +26,9 @@ inputs:
   helm-sha256:
     description: sha256 of helm-v<helm-version>-linux-amd64.tar.gz; change it together with helm-version
     default: "896cf63684a42a723d61c980369d6e588330927deb13676ca0d85006dd6da0ea"
+  helm-sha256-arm64:
+    description: sha256 of helm-v<helm-version>-linux-arm64.tar.gz; change it together with helm-version
+    default: "4c29e286b279d170fa048ddfc3e4e83dcd069ca9c52102766ba672d7149e694d"
 
 runs:
   using: composite
@@ -49,18 +52,24 @@ runs:
       env:
         VERSION: ${{ inputs.bpf-linker-version }}
       run: |
-        curl -fsSL "https://github.com/aya-rs/bpf-linker/releases/download/v${VERSION}/bpf-linker-x86_64-unknown-linux-musl.tar.zst" \
+        curl -fsSL "https://github.com/aya-rs/bpf-linker/releases/download/v${VERSION}/bpf-linker-$(uname -m)-unknown-linux-musl.tar.zst" \
           | tar --zstd -x -C "$HOME/.cargo/bin" bpf-linker
 
     - if: inputs.helm == 'true'
       shell: bash
       env:
         VERSION: ${{ inputs.helm-version }}
-        SHA256: ${{ inputs.helm-sha256 }}
+        SHA256_AMD64: ${{ inputs.helm-sha256 }}
+        SHA256_ARM64: ${{ inputs.helm-sha256-arm64 }}
       run: |
-        curl -fsSL -o "$RUNNER_TEMP/helm.tgz" "https://get.helm.sh/helm-v${VERSION}-linux-amd64.tar.gz"
-        echo "${SHA256}  $RUNNER_TEMP/helm.tgz" | sha256sum -c -
-        sudo tar -xzf "$RUNNER_TEMP/helm.tgz" -C /usr/local/bin --strip-components=1 linux-amd64/helm
+        case "$(uname -m)" in
+          x86_64) arch=amd64 sha=$SHA256_AMD64 ;;
+          aarch64) arch=arm64 sha=$SHA256_ARM64 ;;
+          *) echo "no helm checksum for $(uname -m)"; exit 1 ;;
+        esac
+        curl -fsSL -o "$RUNNER_TEMP/helm.tgz" "https://get.helm.sh/helm-v${VERSION}-linux-${arch}.tar.gz"
+        echo "${sha}  $RUNNER_TEMP/helm.tgz" | sha256sum -c -
+        sudo tar -xzf "$RUNNER_TEMP/helm.tgz" -C /usr/local/bin --strip-components=1 "linux-${arch}/helm"
         helm version
 
     - if: inputs.python == 'true'

@@ -115,10 +115,16 @@ jobs:
       - run: make ci-helm
 
   helm-install:
-    name: Helm install (kind)
+    name: Helm install (kind${{ matrix.arch == 'arm64' && ', arm64' || '' }})
     needs: helm
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-latest }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
@@ -227,6 +233,39 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+  kernel-arm64:
+    name: Kernel arm64
+    needs: bpf
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: ./.github/actions/setup
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: bpf-object
+          path: bin
+      - name: Integration tests on the runner kernel
+        run: make ci-kernel-host HOST_LABEL=host-arm64
+      - name: Integration tests on 6.6 in a VM
+        run: |
+          if [ ! -e /dev/kvm ]; then
+            echo "::notice::no /dev/kvm on the arm64 runner; the 6.6 VM leg is skipped"
+            exit 0
+          fi
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends qemu-system-arm
+          sudo chmod 0666 /dev/kvm
+          CGO_ENABLED=0 go install "lmb.io/vimto@${VIMTO_VERSION}"
+          make ci-kernel KERNEL=6.6 KERNEL_LABEL=6.6-arm64
+      - uses: actions/upload-artifact@v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: verifier-arm64
+          path: bin/verifier/*-arm64.json
+          if-no-files-found: warn
+          retention-days: 7
+
   rulegen:
     name: Rule-gen gate
     needs: bpf
@@ -308,7 +347,7 @@ jobs:
   ci:
     name: CI
     if: always()
-    needs: [lint, unit, contract, console, compiler, helm, helm-install, lab, security, bpf, kernel, rulegen, e2e]
+    needs: [lint, unit, contract, console, compiler, helm, helm-install, lab, security, bpf, kernel, kernel-arm64, rulegen, e2e]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -331,7 +370,7 @@ jobs:
             echo "| Gate | Job | Result |"
             echo "|---|---|---|"
             for row in "G0:lint:Lint" "G1:unit:Unit tests" "G2:contract:Contracts" "G3:bpf:Build BPF" \
-                       "G4:kernel:Kernel matrix" "G5:e2e:End-to-end" "G6:security:Security" "G7:console:Console" \
+                       "G4:kernel:Kernel matrix" "G4:kernel-arm64:Kernel arm64" "G5:e2e:End-to-end" "G6:security:Security" "G7:console:Console" \
                        "G8:helm:Helm" "G8:helm-install:Helm install (kind)" "G9:compiler:Compiler" "G10:rulegen:Rule-gen gate" "G11:lab:Lab safety"; do
               IFS=: read -r gate id label <<<"$row"
               result="$(jq -r --arg id "$id" '.[$id].result' <<<"$RESULTS")"

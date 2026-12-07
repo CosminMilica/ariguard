@@ -70,7 +70,7 @@ func TestCheckVerifierBudget(t *testing.T) {
 }
 
 func TestRegressionChecked(t *testing.T) {
-	for kernel, want := range map[string]bool{"5.15": true, "6.1": true, "6.6": true, "6.12": true, "7.0": false, "stable": false, "host": false, "": false} {
+	for kernel, want := range map[string]bool{"5.15": true, "6.1": true, "6.6": true, "6.12": true, "7.0": false, "stable": false, "host": false, "": false, "6.6-arm64": false, "host-arm64": false} {
 		if got := RegressionChecked(kernel); got != want {
 			t.Errorf("RegressionChecked(%q) = %v, want %v", kernel, got, want)
 		}
