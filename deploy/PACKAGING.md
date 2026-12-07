@@ -46,8 +46,10 @@ The raw `deploy/k8s` kustomize stays for quick local dev; Helm is the shipped pa
 
 ## 2. CI — build + push to GHCR (`.github/workflows/release.yml`)
 
-Triggers: push to `main`, tags `v*`, and manual `workflow_dispatch`.
-`permissions: { contents: read, packages: write }`.
+Triggers: push to `main`, tags `v*`, and manual `workflow_dispatch`. Each run first calls
+`ci.yml` on the same commit; images are built only if CI passes, and a tag also waits for a
+reviewer in the `release` environment. `permissions: {}` at the top; the image job gets
+`contents: read` + `packages: write`.
 
 Steps:
 1. `docker/setup-qemu-action` + `docker/setup-buildx-action`; `docker login ghcr.io` with `GITHUB_TOKEN`.
@@ -67,7 +69,7 @@ Optional on `v*` tags: `helm package` + `helm push` the chart as an **OCI artifa
 - **Versioning**: the `VERSION` file is the single source. The Makefile, image tags and the chart `version`/`appVersion` follow it; `make ci-version` fails on drift. `edge` tracks `main`; there is no `latest`.
 - **Agent multi-arch**: the Go binary is cross-compiled per arch outside buildx (`AGENT_ARCHES`); the image copies `bin/linux_${TARGETARCH}`. `make image` builds the host arch only.
 - **arm64 CI**: `Kernel arm64` (runner kernel, plus 6.6 in vimto when the runner has KVM; verifier ceiling only, the baseline is x86) and `Helm install (kind, arm64)` run on `ubuntu-24.04-arm`.
-- **Keep CI green**: `release.yml` is separate from `ci.yml`; it does not gate PRs (runs on main/tags).
+- **Gate on CI**: `release.yml` runs `ci.yml` first and publishes nothing from a red commit; PRs run `ci.yml` directly.
 - **Local dev unchanged**: `make image` / kind-load / kustomize still work for the VM loop.
 
 ## CI tests (simple, not heavy gates)

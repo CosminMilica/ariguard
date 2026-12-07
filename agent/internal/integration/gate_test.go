@@ -21,8 +21,9 @@ import (
 )
 
 const (
-	genBundleEnv  = "ARIGUARD_GEN_BUNDLE"  // path to the compiled bundle under test
-	genDriversEnv = "ARIGUARD_GEN_DRIVERS" // directory of *.test.json drivers
+	genBundleEnv  = "ARIGUARD_GEN_BUNDLE"   // path to the compiled bundle under test
+	genDriversEnv = "ARIGUARD_GEN_DRIVERS"  // directory of *.test.json drivers
+	genRequireEnv = "ARIGUARD_REQUIRE_GATE" // CI: a skip is a failure
 	driverSuffix  = ".test.json"
 )
 
@@ -36,13 +37,21 @@ type driver struct {
 	path   string   // source file, for diagnostics
 }
 
+// gateSkip skips, or fails under ARIGUARD_REQUIRE_GATE so CI cannot pass a gate that never ran.
+func gateSkip(t *testing.T, format string, args ...any) {
+	t.Helper()
+	if os.Getenv(genRequireEnv) != "" {
+		t.Fatalf(format, args...)
+	}
+	t.Skipf(format, args...)
+}
+
 // TestBehavioralGate runs every driver against the bundle in ARIGUARD_GEN_BUNDLE.
-// It is a no-op (skips) until a bundle is set and drivers exist, so it is safe to
-// wire into CI before any rules are generated.
+// It skips until a bundle is set and drivers exist, unless ARIGUARD_REQUIRE_GATE is set.
 func TestBehavioralGate(t *testing.T) {
 	bundlePath := os.Getenv(genBundleEnv)
 	if bundlePath == "" {
-		t.Skipf("set %s to a compiled bundle to run the behavioral gate", genBundleEnv)
+		gateSkip(t, "set %s to a compiled bundle to run the behavioral gate", genBundleEnv)
 	}
 	driversDir := envOr(genDriversEnv, filepath.Join(repoRoot(t), "testdata", "generated"))
 	drivers, err := loadDrivers(driversDir)
@@ -50,14 +59,13 @@ func TestBehavioralGate(t *testing.T) {
 		t.Fatalf("load drivers from %s: %v", driversDir, err)
 	}
 	if len(drivers) == 0 {
-		t.Skipf("no %s drivers in %s", driverSuffix, driversDir)
+		gateSkip(t, "no %s drivers in %s", driverSuffix, driversDir)
 	}
 
 	raw, err := os.ReadFile(bundlePath)
 	if errors.Is(err, os.ErrNotExist) {
-		// ci-rulegen skips the compile when there are no generated rules yet, so
-		// the bundle may not exist. Stay a no-op rather than fail.
-		t.Skipf("bundle %s does not exist (no generated rules compiled yet)", bundlePath)
+		// compile-gen skips the compile when there are no generated rules yet.
+		gateSkip(t, "bundle %s does not exist (no generated rules compiled yet)", bundlePath)
 	}
 	if err != nil {
 		t.Fatalf("read bundle %s: %v", bundlePath, err)

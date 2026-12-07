@@ -18,11 +18,19 @@ inputs:
     default: "3.12"
   bpf-linker-version:
     default: "0.12.0"
+  helm:
+    description: Install helm from a pinned release, checked against its sha256
+    default: "false"
+  helm-version:
+    default: "3.22.1"
+  helm-sha256:
+    description: sha256 of helm-v<helm-version>-linux-amd64.tar.gz; change it together with helm-version
+    default: "896cf63684a42a723d61c980369d6e588330927deb13676ca0d85006dd6da0ea"
 
 runs:
   using: composite
   steps:
-    - uses: actions/setup-go@v7.0.0
+    - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
       with:
         go-version-file: go.mod
 
@@ -32,7 +40,7 @@ runs:
       run: rustup toolchain install
 
     - if: inputs.rust == 'true' || inputs.bpf-linker == 'true'
-      uses: Swatinem/rust-cache@v2.9.3
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
         workspaces: bpf
 
@@ -44,8 +52,19 @@ runs:
         curl -fsSL "https://github.com/aya-rs/bpf-linker/releases/download/v${VERSION}/bpf-linker-$(uname -m)-unknown-linux-musl.tar.zst" \
           | tar --zstd -x -C "$HOME/.cargo/bin" bpf-linker
 
+    - if: inputs.helm == 'true'
+      shell: bash
+      env:
+        VERSION: ${{ inputs.helm-version }}
+        SHA256: ${{ inputs.helm-sha256 }}
+      run: |
+        curl -fsSL -o "$RUNNER_TEMP/helm.tgz" "https://get.helm.sh/helm-v${VERSION}-linux-amd64.tar.gz"
+        echo "${SHA256}  $RUNNER_TEMP/helm.tgz" | sha256sum -c -
+        sudo tar -xzf "$RUNNER_TEMP/helm.tgz" -C /usr/local/bin --strip-components=1 linux-amd64/helm
+        helm version
+
     - if: inputs.python == 'true'
-      uses: actions/setup-python@v7.1.0
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
       with:
         python-version: ${{ inputs.python-version }}
 
