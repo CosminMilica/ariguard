@@ -1,6 +1,7 @@
 *
-!bin/ariguard-agent
+!bin/linux_*/ariguard-agent
 !bin/ariguard.bpf.o
+!bin/ariguard-ev.bpf.o
 !testdata/golden/policy.bin
 !testdata/golden/policy-full.bin
 # rulegen.Dockerfile needs the compiler + trace corpus (agent Dockerfile ignores these).

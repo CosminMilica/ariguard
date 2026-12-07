@@ -34,8 +34,12 @@ import (
 	"github.com/CosminMilica/ariguard/pkg/fsm"
 )
 
+// version is set at build time: -ldflags "-X main.version=<VERSION>" (make build-agent).
+var version = "dev"
+
 func main() {
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	log.Info("ariguard-agent", "version", version)
 	err := run(log)
 	if fe := (*flagValueError)(nil); errors.As(err, &fe) {
 		log.Error("invalid "+fe.flag, "err", fe.err)

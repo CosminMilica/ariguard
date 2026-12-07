@@ -1,8 +1,7 @@
 name: Release
 
-# Build the three images and push them to GHCR (public). Separate from ci.yml,
-# so it never gates PRs. Images are linux/amd64 (CI runners); multi-arch is a
-# future enhancement (see deploy/PACKAGING.md).
+# Build the four images for linux/amd64 and linux/arm64 and push them to GHCR (public).
+# Separate from ci.yml, so it never gates PRs (see deploy/PACKAGING.md).
 
 on:
   push:
@@ -21,7 +20,7 @@ jobs:
   images:
     name: Build & push images
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7.0.1
       - name: Check version
@@ -37,33 +36,26 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           bpf-linker: "true"
-      - name: Build agent artifacts (bpf object + binary; policy.bin is committed)
-        run: make build-bpf build-agent
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Log in to GHCR
         run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-      - name: Build + push
+      - name: Build + push (amd64 + arm64)
         env:
           REF_NAME: ${{ github.ref_name }}
           REF_TYPE: ${{ github.ref_type }}
           SHA: ${{ github.sha }}
         run: |
           version="$(cat VERSION)"
-          tags=("sha-${SHA:0:7}")
+          tags="sha-${SHA:0:7}"
           if [ "$REF_TYPE" = tag ]; then
-            tags+=("$version")
-            case "$version" in *-*) ;; *) tags+=("${version%.*}") ;; esac
+            tags="$tags $version"
+            case "$version" in *-*) ;; *) tags="$tags ${version%.*}" ;; esac
           elif [ "$REF_NAME" = main ]; then
-            tags+=("edge")
+            tags="$tags edge"
           fi
-          build_push() {
-            img="$REGISTRY/$1"; args=()
-            for t in "${tags[@]}"; do args+=(-t "$img:$t"); done
-            docker build "${args[@]}" -f "$3" "$2"
-            docker push --all-tags "$img"
-          }
-          build_push ariguard-agent . deploy/docker/Dockerfile
-          build_push ariguard-console-backend console/backend console/backend/Dockerfile
-          build_push ariguard-console-frontend console/frontend console/frontend/Dockerfile
+          make images-ghcr IMAGE_TAGS="$tags"
+          make images-check IMAGE_TAGS="$tags"
       - name: Package chart
         if: github.ref_type == 'tag'
         run: make chart-package

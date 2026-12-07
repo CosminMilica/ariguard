@@ -1,7 +1,7 @@
 .PHONY: image kind-load help dev-up kubeconfig dev-down build build-bpf build-agent build-go build-compiler proto golden deploy load-policy demo-escape test fmt clean \
 	cover ci ci-hygiene ci-unit ci-scenarios ci-contract ci-bpf ci-kernel ci-kernel-host compile-gen ci-rulegen ci-rulegen-host ci-e2e ci-security \
 	ci-helm ci-helm-install ci-version chart-package verifier-baseline verifier-baseline-ci \
-	ci-lab scenarios lab-vm-up lab-vm-down lab-up lab-down
+	ci-lab scenarios lab-vm-up lab-vm-down lab-up lab-down images-ghcr images-check
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}'
@@ -35,9 +35,18 @@ build-bpf: ## Build the Rust eBPF data plane into bin/ariguard.bpf.o and bin/ari
 	cp bpf/target/bpfel-unknown-none/release/ariguard $(BPF_OBJECT)
 	cp bpf/target/bpfel-unknown-none/release/ariguard-ev $(EV_OBJECT)
 
-build-agent: ## Build the node agent for Linux into bin/ariguard-agent
-	@mkdir -p bin
-	GOOS=linux go build -o bin/ariguard-agent ./agent/cmd/ariguard-agent
+HOST_ARCH    := $(shell go env GOARCH)
+AGENT_ARCHES ?= $(HOST_ARCH)
+
+build-agent: ## Static agent for Linux per AGENT_ARCHES into bin/linux_<arch>/; the host arch also at bin/ariguard-agent
+	@for a in $(AGENT_ARCHES); do \
+		echo "build-agent linux/$$a $(VERSION)"; \
+		CGO_ENABLED=0 GOOS=linux GOARCH=$$a go build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" \
+			-o bin/linux_$$a/ariguard-agent ./agent/cmd/ariguard-agent || exit 1; \
+		file bin/linux_$$a/ariguard-agent | grep -q 'statically linked' \
+			|| { file bin/linux_$$a/ariguard-agent; echo "bin/linux_$$a/ariguard-agent is not static"; exit 1; }; \
+	done
+	@if [ -f bin/linux_$(HOST_ARCH)/ariguard-agent ]; then cp bin/linux_$(HOST_ARCH)/ariguard-agent bin/ariguard-agent; fi
 
 build-go: ## Build the Go agent + control-plane
 	go build ./...
@@ -64,7 +73,8 @@ ingest: ## Fetch MITRE ATT&CK and regenerate the Linux technique catalog
 IMAGE ?= ariguard-agent:dev
 RULEGEN_IMAGE ?= ariguard-rulegen:dev
 HONEYPOT_IMAGE ?= ariguard-honeypot:dev
-IMAGE_PLATFORM ?= linux/$(shell go env GOARCH)
+IMAGE_PLATFORM ?= linux/$(HOST_ARCH)
+PLATFORMS ?= linux/amd64,linux/arm64
 
 # Release / Helm
 REGISTRY ?= ghcr.io/cosminmilica
@@ -180,12 +190,16 @@ VERIFIER_DIR      := $(CURDIR)/bin/verifier
 VERIFIER_BASELINE := testdata/verifier/baseline.json
 VERIFIER_KERNELS  := 5.15 6.1 6.6 6.12
 
+# Verifier stats label; arm64 legs append -arm64 (ceiling check only, the baseline is x86).
+KERNEL_LABEL ?= $(KERNEL)
+HOST_LABEL   ?= host
+
 ci-kernel: ## G4: load + chain tests + verifier stats on KERNEL in a VM (vimto; needs bin/ariguard.bpf.o)
-	$(OBJECT_ENV) ARIGUARD_KERNEL=$(KERNEL) ARIGUARD_VERIFIER_OUT=$(VERIFIER_DIR)/$(KERNEL).json \
+	$(OBJECT_ENV) ARIGUARD_KERNEL=$(KERNEL_LABEL) ARIGUARD_VERIFIER_OUT=$(VERIFIER_DIR)/$(KERNEL_LABEL).json \
 		vimto -kernel :$(KERNEL) -- go test -tags integration -count=1 -v ./agent/internal/integration
 
 ci-kernel-host: ## G4: load + chain tests + verifier stats on the running kernel (sudo; needs bin/ariguard.bpf.o)
-	go test -exec 'sudo env $(OBJECT_ENV) ARIGUARD_KERNEL=host ARIGUARD_VERIFIER_OUT=$(VERIFIER_DIR)/host.json' \
+	go test -exec 'sudo env $(OBJECT_ENV) ARIGUARD_KERNEL=$(HOST_LABEL) ARIGUARD_VERIFIER_OUT=$(VERIFIER_DIR)/$(HOST_LABEL).json' \
 		-tags integration -count=1 -v ./agent/internal/integration
 
 verifier-baseline: ## Rewrite the verifier baseline from vimto runs on VERIFIER_KERNELS (needs bin/ariguard.bpf.o)
@@ -261,6 +275,7 @@ ci-helm-install: build-bpf build-agent golden ## G8: install the chart on kind w
 	docker build --platform $(IMAGE_PLATFORM) -f deploy/docker/Dockerfile -t ariguard-agent:$(HELM_KIND_TAG) .
 	docker build --platform $(IMAGE_PLATFORM) -t ariguard-console-backend:$(HELM_KIND_TAG) console/backend
 	docker build --platform $(IMAGE_PLATFORM) -t ariguard-console-frontend:$(HELM_KIND_TAG) console/frontend
+	docker build --platform $(IMAGE_PLATFORM) -f deploy/docker/rulegen.Dockerfile -t ariguard-rulegen:$(HELM_KIND_TAG) .
 	TAG=$(HELM_KIND_TAG) testdata/scripts/helm-kind-install.sh
 
 ci-lab: ## G11: lab safety: reaper tests, CloudFormation lint, OpenTofu validate, shellcheck
@@ -328,17 +343,31 @@ helm-install: ## Install/upgrade the release (images from $(REGISTRY), values fr
 helm-uninstall: ## Remove the release
 	helm uninstall $(HELM_RELEASE) -n $(HELM_NS)
 
-## --- Images → GHCR (single-arch; run where docker + the toolchain live) ---
+## --- Images → GHCR (multi-arch with buildx; QEMU runs the RUN steps of the other arch) ---
+IMAGES     := ariguard-agent ariguard-console-backend ariguard-console-frontend ariguard-rulegen
+IMAGE_TAGS ?= $(VERSION)
+comma      := ,
+buildx      = docker buildx build --platform $(PLATFORMS) --push $(foreach t,$(IMAGE_TAGS),-t $(REGISTRY)/$(1):$(t)) $(2)
+
 ghcr-login: ## docker login ghcr.io using a gh token with write:packages
 	gh auth token | docker login ghcr.io -u $(shell gh api user -q .login) --password-stdin
 
-images-ghcr: build-bpf build-agent ## Build + push all three images to $(REGISTRY):$(VERSION) (policy.bin is committed)
-	docker build -t $(REGISTRY)/ariguard-agent:$(VERSION) -f deploy/docker/Dockerfile .
-	docker build -t $(REGISTRY)/ariguard-console-backend:$(VERSION) console/backend
-	docker build -t $(REGISTRY)/ariguard-console-frontend:$(VERSION) console/frontend
-	docker push $(REGISTRY)/ariguard-agent:$(VERSION)
-	docker push $(REGISTRY)/ariguard-console-backend:$(VERSION)
-	docker push $(REGISTRY)/ariguard-console-frontend:$(VERSION)
+images-ghcr: AGENT_ARCHES = $(subst linux/,,$(subst $(comma), ,$(PLATFORMS)))
+images-ghcr: build-bpf build-agent ## Build + push the four images for PLATFORMS to REGISTRY, tagged IMAGE_TAGS (policy.bin is committed)
+	$(call buildx,ariguard-agent,-f deploy/docker/Dockerfile .)
+	$(call buildx,ariguard-rulegen,-f deploy/docker/rulegen.Dockerfile .)
+	$(call buildx,ariguard-console-backend,console/backend)
+	$(call buildx,ariguard-console-frontend,console/frontend)
+
+images-check: ## Every image at the first IMAGE_TAGS tag has a manifest for each of PLATFORMS
+	@for img in $(IMAGES); do \
+		ref=$(REGISTRY)/$$img:$(firstword $(IMAGE_TAGS)); \
+		have=$$(docker buildx imagetools inspect $$ref | awk '/Platform:/{print $$2}'); \
+		for p in $(subst $(comma), ,$(PLATFORMS)); do \
+			echo "$$have" | grep -qx "$$p" || { echo "$$ref: no $$p manifest"; exit 1; }; \
+		done; \
+		echo "$$ref: $$(echo $$have | tr ' ' ,)"; \
+	done
 
 clean: ## Remove build artifacts
 	cd bpf && cargo clean

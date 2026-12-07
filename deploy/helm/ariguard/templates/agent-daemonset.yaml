@@ -52,6 +52,9 @@ spec:
             {{- if .Values.agent.deny }}
             - --deny
             {{- end }}
+            {{- if .Values.agent.telemetry }}
+            - --telemetry=/opt/ariguard/ariguard-ev.bpf.o
+            {{- end }}
             {{- if and .Values.agent.isolate (ne .Values.agent.isolate "off") }}
             - --isolate={{ .Values.agent.isolate }}
             {{- end }}

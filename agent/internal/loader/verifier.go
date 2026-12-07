@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"regexp"
 	"strconv"
+	"strings"
 )
 
 const (
@@ -51,8 +52,11 @@ func ParseVerifierStats(log string) (insns, peakStates int, err error) {
 // get the ceiling check only.
 var movingKernels = map[string]bool{"stable": true, "7.0": true, "host": true, "": true}
 
-// RegressionChecked reports whether kernel is pinned enough to compare against a baseline.
-func RegressionChecked(kernel string) bool { return !movingKernels[kernel] }
+// RegressionChecked reports whether kernel is pinned enough to compare against a baseline. The
+// baseline holds x86 numbers, so arm64 legs (label suffix -arm64) get the ceiling check only.
+func RegressionChecked(kernel string) bool {
+	return !movingKernels[kernel] && !strings.HasSuffix(kernel, "-arm64")
+}
 
 // Violation is one program breaking the verifier budget.
 type Violation struct {

@@ -54,13 +54,13 @@ provision:
     script: |
       #!/bin/bash
       set -euo pipefail
-      if ! command -v docker >/dev/null || ! command -v clang >/dev/null; then
+      if ! command -v docker >/dev/null || ! command -v clang >/dev/null || ! docker buildx version >/dev/null 2>&1; then
         export DEBIAN_FRONTEND=noninteractive
         apt-get update
         apt-get install -y --no-install-recommends \
           build-essential clang llvm pkg-config libelf-dev zlib1g-dev \
           linux-tools-common linux-tools-generic \
-          docker.io ca-certificates curl git unzip jq zstd
+          docker.io docker-buildx ca-certificates curl git unzip jq zstd
         systemctl enable --now docker
       fi
       usermod -aG docker "{{.User}}"

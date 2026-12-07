@@ -32,6 +32,9 @@ agent:
   # true appends --deny: refuse deny-action syscalls with -EPERM via BPF LSM where a hook
   # exists (needs enforce and a kernel with BPF LSM active; falls back to kill otherwise).
   deny: false
+  # true appends --telemetry: load the ev_* object shipped in the image and log exec events as
+  # JSON lines (experimental, E0.3; a load failure only disables telemetry).
+  telemetry: false
   # Autonomous workload isolation on a confirmed terminal mitigation: off|dryrun|on.
   # "on" applies a deny-all NetworkPolicy to the compromised pod (needs a NetworkPolicy-
   # enforcing CNI); "dryrun" only labels it. Requires the RBAC in agent-rbac.yaml.

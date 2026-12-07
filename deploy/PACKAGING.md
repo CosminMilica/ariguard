@@ -6,8 +6,9 @@ GHCR, installable with one Helm command. Status: `[ ]` todo.
 Decisions
 - GHCR packages are **public** (no imagePullSecret in the cluster).
 - Registry namespace: `ghcr.io/cosminmilica`.
-- Images: `ariguard-agent`, `ariguard-console-backend`, `ariguard-console-frontend`.
-- Multi-arch `linux/amd64,linux/arm64` (runners are amd64, the dev VM is arm64).
+- Images: `ariguard-agent`, `ariguard-console-backend`, `ariguard-console-frontend`, `ariguard-rulegen`.
+  The honeypot image is not published (isolated lab use only).
+- Multi-arch `linux/amd64,linux/arm64` for every image; the Dockerfiles need BuildKit (`docker buildx`).
 
 ## 1. Helm chart — one umbrella for the whole app
 
@@ -49,19 +50,23 @@ Triggers: push to `main`, tags `v*`, and manual `workflow_dispatch`.
 `permissions: { contents: read, packages: write }`.
 
 Steps:
-1. Build the BPF object + agent binary + golden (bpf-linker, as the e2e job does); the `.bpf.o` is arch-independent BPF bytecode, the Go binary is per-arch.
-2. `docker/setup-buildx-action` + `docker/setup-qemu-action` for multi-arch.
-3. `docker/login-action` to `ghcr.io` with `GITHUB_TOKEN`.
-4. `docker/build-push-action` for each of the 3 images, `platforms: linux/amd64,linux/arm64`, Dockerfiles under `console/{backend,frontend}` and `deploy/docker` (agent).
-5. Tags per image: `sha-<short>` always; `edge` on `main`; `X.Y.Z` and `X.Y` on a release tag `vX.Y.Z` (no `v` prefix, no `latest`). The tag must match `VERSION` or the release fails.
-6. First publish: mark each package **public** in the repo's package settings (one-time).
+1. `docker/setup-qemu-action` + `docker/setup-buildx-action`; `docker login ghcr.io` with `GITHUB_TOKEN`.
+2. `make images-ghcr IMAGE_TAGS=...`: builds the BPF objects once (arch-independent bytecode) and a
+   static agent per arch (`bin/linux_<arch>/ariguard-agent`, `CGO_ENABLED=0 -trimpath`, version
+   ldflags), then `docker buildx build --platform linux/amd64,linux/arm64 --push` for the 4 images.
+   The agent image picks its binary by `TARGETARCH` and ships `ariguard.bpf.o` and `ariguard-ev.bpf.o`;
+   the console builds cross-compile on the build platform, so only rulegen's `pip install` runs under QEMU.
+3. `make images-check`: every image has a linux/amd64 and a linux/arm64 manifest.
+4. Tags per image: `sha-<short>` always; `edge` on `main`; `X.Y.Z` and `X.Y` on a release tag `vX.Y.Z` (no `v` prefix, no `latest`). The tag must match `VERSION` or the release fails.
+5. First publish: mark each package **public** in the repo's package settings (one-time).
 
 Optional on `v*` tags: `helm package` + `helm push` the chart as an **OCI artifact** to
 `oci://ghcr.io/cosminmilica/charts`, so `helm install oci://ghcr.io/cosminmilica/charts/ariguard --version X.Y.Z` works.
 
 ## 3. Open points (thought-through)
 - **Versioning**: the `VERSION` file is the single source. The Makefile, image tags and the chart `version`/`appVersion` follow it; `make ci-version` fails on drift. `edge` tracks `main`; there is no `latest`.
-- **Agent multi-arch**: build the Go binary per target arch inside buildx; copy the shared `.bpf.o`. (Agent image today is single-arch via `make image`; the release job uses buildx instead.)
+- **Agent multi-arch**: the Go binary is cross-compiled per arch outside buildx (`AGENT_ARCHES`); the image copies `bin/linux_${TARGETARCH}`. `make image` builds the host arch only.
+- **arm64 CI**: `Kernel arm64` (runner kernel, plus 6.6 in vimto when the runner has KVM; verifier ceiling only, the baseline is x86) and `Helm install (kind, arm64)` run on `ubuntu-24.04-arm`.
 - **Keep CI green**: `release.yml` is separate from `ci.yml`; it does not gate PRs (runs on main/tags).
 - **Local dev unchanged**: `make image` / kind-load / kustomize still work for the VM loop.
 
