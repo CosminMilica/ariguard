@@ -74,8 +74,8 @@ capabilities:
 {{- $errs = append $errs "agent.policySigning.publicKey is required with agent.policySync: without it agents load unsigned policy from the console. Create a key pair with `ariguard-ctl keygen --out ariguard-policy` and pass --set-file agent.policySigning.publicKey=ariguard-policy.pub, set agent.policySync=false, or set dev=true for a throwaway install." -}}
 {{- end -}}
 {{- end -}}
-{{- if and .Values.rulegen.enabled .Values.agent.policySigning.publicKey .Values.agent.policySync $sink -}}
-{{- $errs = append $errs "rulegen.enabled cannot be combined with agent.policySigning.publicKey: the rulegen job pushes unsigned bundles, which the agents reject." -}}
+{{- if and .Values.rulegen.enabled .Values.agent.policySigning.publicKey .Values.agent.policySync $sink (not .Values.rulegen.signingKey.existingSecret) -}}
+{{- $errs = append $errs "rulegen.signingKey.existingSecret is required with rulegen.enabled and agent.policySigning.publicKey: agents reject unsigned bundles. Store the private key in a Secret: `kubectl -n <namespace> create secret generic ariguard-policy-signing --from-file=policy.key=ariguard-policy.key`, then set rulegen.signingKey.existingSecret=ariguard-policy-signing." -}}
 {{- end -}}
 {{- if $errs -}}
 {{- fail (printf "\n- %s" (join "\n- " $errs)) -}}

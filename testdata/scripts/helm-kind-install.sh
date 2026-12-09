@@ -2,7 +2,8 @@
 # P.6: install the chart on a kind cluster whose default Pod Security level is baseline. The release
 # namespace is labeled restricted, so the console must pass restricted; the agent namespace must
 # carry its own privileged labels. Installs production-style (P.7): a generated token and policy key,
-# policy sync on, detect-only. Then a dev install runs the rulegen CronJob once. Expects the images
+# policy sync on, detect-only, and rulegen signing with the matching private key: one rulegen run
+# must push a signed bundle that the agent verifies and hot-swaps (#107). Expects the images
 # ariguard-agent, ariguard-console-backend, ariguard-console-frontend and ariguard-rulegen tagged
 # $TAG in the local docker (make ci-helm-install builds them).
 set -euo pipefail
@@ -93,9 +94,11 @@ kubectl create namespace "$NS"
 kubectl label namespace "$NS" pod-security.kubernetes.io/enforce=restricted pod-security.kubernetes.io/warn=restricted
 
 (cd "$root" && go run ./control-plane/cmd/ariguard-ctl keygen --out "$work/policy")
+kubectl -n "$NS" create secret generic ariguard-policy-signing --from-file=policy.key="$work/policy.key"
 helm install ariguard "$root/deploy/helm/ariguard" -n "$NS" \
   --set image.registry=docker.io/library --set image.tag="$TAG" --set image.pullPolicy=Never \
   --set auth.token="$token" --set-file agent.policySigning.publicKey="$work/policy.pub" \
+  --set rulegen.enabled=true --set rulegen.signingKey.existingSecret=ariguard-policy-signing \
   --wait --timeout 6m 2>&1 | tee "$work/helm.out" || fail "helm install"
 if grep -qi 'PodSecurity' "$work/helm.out"; then
   fail "Pod Security warnings during install"
@@ -139,23 +142,28 @@ done
 echo "console sees agent on $node"
 [[ $(curl -s -o /dev/null -w '%{http_code}' "$api") == 401 ]] || fail "the console API answers without the token"
 
-helm uninstall ariguard -n "$NS" --wait --timeout 3m
-if kubectl get namespace "$AGENT_NS" -o jsonpath='{.status.phase}' 2>/dev/null | grep -q Active; then
-  kubectl wait --for=delete "namespace/$AGENT_NS" --timeout=120s || fail "$AGENT_NS left behind after uninstall"
-fi
-
-# rulegen pushes unsigned bundles, so it cannot run next to a policy key: a dev install, one run.
-helm install ariguard "$root/deploy/helm/ariguard" -n "$NS" \
-  --set image.registry=docker.io/library --set image.tag="$TAG" --set image.pullPolicy=Never \
-  --set dev=true --set auth.token="$token" --set rulegen.enabled=true \
-  --wait --timeout 6m >/dev/null || fail "helm install with rulegen"
+# rulegen signs with the private key; the agent, holding the public key, must accept and hot-swap it.
 kubectl -n "$NS" create job rulegen-ci --from=cronjob/ariguard-rulegen
 if ! kubectl -n "$NS" wait --for=condition=complete job/rulegen-ci --timeout=5m; then
   kubectl -n "$NS" describe pods -l job-name=rulegen-ci >&2 || true
   kubectl -n "$NS" logs -l job-name=rulegen-ci --tail=50 >&2 || true
   fail "rulegen job did not complete"
 fi
-echo "rulegen job completed"
-helm uninstall ariguard -n "$NS" --wait --timeout 3m
+version=$(kubectl -n "$NS" logs job/rulegen-ci | sed -n 's/^pushed signed bundle -> .* (version \(.*\))$/\1/p')
+[[ -n $version ]] || fail "rulegen did not push a signed bundle: $(kubectl -n "$NS" logs job/rulegen-ci --tail=5)"
+echo "rulegen pushed signed bundle $version"
+swapped="msg=\"policy hot-swapped from control plane\" version=$version"
+for _ in $(seq 30); do
+  grep -qF "$swapped" <<<"$(kubectl -n "$AGENT_NS" logs "$pod")" && break
+  sleep 2
+done
+grep -qF "$swapped" <<<"$(kubectl -n "$AGENT_NS" logs "$pod")" ||
+  fail "the agent did not hot-swap the signed bundle $version: $(kubectl -n "$AGENT_NS" logs "$pod" --tail=20)"
+echo "agent verified and hot-swapped $version"
 
-echo "PASS: chart installs production-style under PSA baseline default, console restricted, agent privileged; rulegen runs"
+helm uninstall ariguard -n "$NS" --wait --timeout 3m
+if kubectl get namespace "$AGENT_NS" -o jsonpath='{.status.phase}' 2>/dev/null | grep -q Active; then
+  kubectl wait --for=delete "namespace/$AGENT_NS" --timeout=120s || fail "$AGENT_NS left behind after uninstall"
+fi
+
+echo "PASS: chart installs production-style under PSA baseline default, console restricted, agent privileged; rulegen signs and the agent hot-swaps its bundle"

@@ -35,13 +35,24 @@ ariguard-ctl policy push --url http://console:8080 --token "$ARIGUARD_TOKEN" \
 header; the console stores it and serves it back to agents. To sign only (e.g. for a baked bundle's
 `.sig` sidecar): `ariguard-ctl policy sign --key ariguard-policy.key bundle.bin > bundle.bin.sig`.
 
+## Rulegen (in-cluster sign + push)
+The rulegen CronJob signs every bundle it pushes with the same `.key` (Python ed25519, identical
+signatures to `ariguard-ctl policy sign`). Store the key in a Secret in the release namespace and
+point the chart at it:
+```
+kubectl -n ariguard create secret generic ariguard-policy-signing --from-file=policy.key=ariguard-policy.key
+helm upgrade ... --set rulegen.enabled=true --set rulegen.signingKey.existingSecret=ariguard-policy-signing
+```
+The job gets `--signing-key` and, when the agents have a public key, `--policy-pubkey`: it verifies
+its own signature against the agents' key and pushes nothing on a mismatch. The chart refuses
+`rulegen.enabled` with a public key unless the signing Secret is set. The private key now lives in the
+cluster: limit who can read Secrets in the release namespace.
+
 ## Rotation
 Generate a new keypair, roll the agents to the new `.pub` first (they accept only the new key), then
-switch the pusher to the new `.key`. (A dual-key grace window is a future enhancement.)
+switch the pusher to the new `.key` (for rulegen, update the Secret). (A dual-key grace window is a
+future enhancement.)
 
 ## Not yet (follow-ups)
-- The rulegen CronJob still pushes unsigned (the Python loop has no ed25519); to sign automatically it
-  needs `ariguard-ctl` in the rulegen image and a build→sign→push step. Until then the chart refuses
-  `rulegen.enabled` together with a public key; sign/push from CI or an operator step with `ariguard-ctl`.
 - **Anti-rollback**: a valid but *old* signed bundle can still be replayed. A monotonic, signed version
   (rejecting a bundle with version ≤ the last applied) is the planned mitigation.

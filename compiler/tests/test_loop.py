@@ -3,6 +3,7 @@ from measured telemetry, and talk to the console over HTTP (stub server)."""
 
 from __future__ import annotations
 
+import base64
 import json
 import threading
 import time
@@ -11,8 +12,15 @@ from pathlib import Path
 from typing import ClassVar
 
 import pytest
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.serialization import (
+    Encoding,
+    NoEncryption,
+    PrivateFormat,
+    PublicFormat,
+)
 
-from ariguard_compiler import loop
+from ariguard_compiler import loop, signing
 from ariguard_compiler.autogen import ENFORCE, RETIRE, SHADOW, ShadowMetrics
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -192,6 +200,7 @@ def test_held_in_shadow_when_window_too_short():
 
 class _StubConsole(BaseHTTPRequestHandler):
     put_bodies: ClassVar[list[bytes]] = []
+    put_sigs: ClassVar[list[str | None]] = []
 
     def log_message(self, *a):  # silence
         pass
@@ -234,6 +243,7 @@ class _StubConsole(BaseHTTPRequestHandler):
     def do_PUT(self):
         n = int(self.headers.get("Content-Length", 0))
         _StubConsole.put_bodies.append(self.rfile.read(n))
+        _StubConsole.put_sigs.append(self.headers.get("X-Policy-Signature"))
         self.send_response(204)
         self.send_header("X-Policy-Version", "deadbeefcafe0001")
         self.end_headers()
@@ -248,6 +258,7 @@ class _StubConsole(BaseHTTPRequestHandler):
 @pytest.fixture
 def stub_console():
     _StubConsole.put_bodies = []
+    _StubConsole.put_sigs = []
     srv = HTTPServer(("127.0.0.1", 0), _StubConsole)
     t = threading.Thread(target=srv.serve_forever, daemon=True)
     t.start()
@@ -282,6 +293,53 @@ def test_console_roundtrip(stub_console):
     version = loop.push_bundle(stub_console, b"BUNDLE-BYTES")
     assert version == "deadbeefcafe0001"
     assert _StubConsole.put_bodies == [b"BUNDLE-BYTES"]
+    assert _StubConsole.put_sigs == [None]
+
+
+def _keypair(tmp_path, name="policy"):
+    """A key pair written the way `ariguard-ctl keygen` writes it."""
+    key = Ed25519PrivateKey.generate()
+    seed = key.private_bytes(Encoding.Raw, PrivateFormat.Raw, NoEncryption())
+    pub = key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+    (tmp_path / f"{name}.key").write_text(base64.b64encode(seed + pub).decode() + "\n")
+    (tmp_path / f"{name}.pub").write_text(base64.b64encode(pub).decode() + "\n")
+    return tmp_path / f"{name}.key", tmp_path / f"{name}.pub"
+
+
+def _cli(stub_console, *extra):
+    return loop.main(
+        ["--rules-dir", str(RULES), "--corpus", str(FLEET), "--console", stub_console, *extra]
+    )
+
+
+def test_cli_pushes_a_signed_bundle_the_agents_key_verifies(stub_console, tmp_path):
+    key, pub = _keypair(tmp_path)
+    assert _cli(stub_console, "--signing-key", str(key), "--policy-pubkey", str(pub)) == 0
+    [body], [sig] = _StubConsole.put_bodies, _StubConsole.put_sigs
+    assert sig and signing.verify(signing.load_public_key(pub), body, sig)
+
+
+def test_cli_refuses_a_signing_key_that_does_not_match_the_agents_key(stub_console, tmp_path):
+    key, _ = _keypair(tmp_path, "signer")
+    _, other = _keypair(tmp_path, "agents")
+    assert _cli(stub_console, "--signing-key", str(key), "--policy-pubkey", str(other)) == 2
+    assert _StubConsole.put_bodies == []
+
+
+def test_cli_refuses_an_agent_key_without_a_signing_key(stub_console, tmp_path):
+    _, pub = _keypair(tmp_path)
+    with pytest.raises(SystemExit):
+        _cli(stub_console, "--policy-pubkey", str(pub))
+    assert _StubConsole.put_bodies == []
+
+
+def test_cli_rejects_a_corrupt_signing_key(stub_console, tmp_path):
+    key, _ = _keypair(tmp_path)
+    raw = bytearray(base64.b64decode(key.read_text()))
+    raw[40] ^= 0xFF  # public half no longer matches the seed
+    key.write_text(base64.b64encode(bytes(raw)).decode())
+    assert _cli(stub_console, "--signing-key", str(key)) == 2
+    assert _StubConsole.put_bodies == []
 
 
 def test_cli_dry_run_writes_a_bundle(tmp_path):

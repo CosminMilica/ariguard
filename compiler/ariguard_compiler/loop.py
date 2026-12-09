@@ -14,8 +14,9 @@ This is the orchestrator that wires the already-built pieces into one closed loo
 * **distribute** -- ``PUT`` the compiled bundle to the console (F7); agents poll and hot-swap it
   with no image rebuild.
 
-Everything here is stdlib-only and offline except the two console calls (plain ``urllib``): no
-model, no API key, deterministic for a given corpus + telemetry.
+Everything here is offline except the console calls (plain ``urllib``): no model, no API key,
+deterministic for a given corpus + telemetry. With ``--signing-key`` the pushed bundle is signed
+(:mod:`ariguard_compiler.signing`), so agents with a policy public key accept it.
 """
 
 from __future__ import annotations
@@ -30,7 +31,7 @@ import urllib.request
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from . import autogen, feeds, mine, trace
+from . import autogen, feeds, mine, signing, trace
 from .autogen import ENFORCE, RETIRE, SHADOW, AutoRule, ShadowMetrics, decide_mode
 from .emit import _validate, emit_bundle, rule_files
 from .schema import MAX_BINDINGS_PER_HOOK, MAX_RULES, Rule, RuleError, load_rule, parse_rule
@@ -120,11 +121,15 @@ def _metrics(row: dict, *, now_ns: int | None = None) -> ShadowMetrics:
     )
 
 
-def push_bundle(console: str, bundle: bytes, *, timeout: float = 30.0, token: str = "") -> str:
+def push_bundle(
+    console: str, bundle: bytes, *, timeout: float = 30.0, token: str = "", signature: str = ""
+) -> str:
     """PUT the compiled bundle to the control plane (F7); returns the stored version."""
     url = f"{console.rstrip('/')}/api/v1/policy"
     req = _request(url, data=bundle, method="PUT", token=token)
     req.add_header("Content-Type", "application/octet-stream")
+    if signature:
+        req.add_header(signing.HEADER, signature)
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return resp.headers.get("X-Policy-Version", "")
 
@@ -345,10 +350,27 @@ def main(argv: list[str] | None = None) -> int:
         help="minimum shadow fires on attack traffic before a proposal may promote",
     )
     parser.add_argument("--dry-run", action="store_true", help="build and report, never push")
+    parser.add_argument(
+        "--signing-key", help="ed25519 private key file (ariguard-ctl keygen); signs the bundle"
+    )
+    parser.add_argument(
+        "--policy-pubkey",
+        help="the agents' public key file; the signature must verify under it before a push",
+    )
     args = parser.parse_args(argv)
 
     if not args.rules_dir and not args.sigma_dir:
         parser.error("need at least --rules-dir or --sigma-dir for the curated library")
+    if args.policy_pubkey and not args.signing_key:
+        parser.error(
+            "--policy-pubkey needs --signing-key: agents with that key reject unsigned bundles"
+        )
+    try:
+        key = signing.load_private_key(args.signing_key) if args.signing_key else None
+        pub = signing.load_public_key(args.policy_pubkey) if args.policy_pubkey else None
+    except (signing.SigningError, OSError) as exc:
+        print(f"ariguard-rulegen-loop: {exc}", file=sys.stderr)
+        return 2
 
     telemetry: dict[str, ShadowMetrics] = {}
     if args.console and not args.dry_run:
@@ -395,17 +417,29 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  {modeval.upper():8} {name}")
     print(result.summary)
 
+    signature = signing.sign(key, result.bundle) if key else ""
+    if pub and not signing.verify(pub, result.bundle, signature):
+        print(
+            "ariguard-rulegen-loop: --signing-key does not match --policy-pubkey; "
+            "agents would reject the bundle, not pushing",
+            file=sys.stderr,
+        )
+        return 2
+
     if args.out:
         Path(args.out).write_bytes(result.bundle)
         print(f"wrote bundle -> {args.out}")
 
     if args.console and not args.dry_run:
         try:
-            version = push_bundle(args.console, result.bundle, token=args.token)
+            version = push_bundle(
+                args.console, result.bundle, token=args.token, signature=signature
+            )
         except (urllib.error.URLError, OSError) as exc:
             print(f"ariguard-rulegen-loop: push failed: {exc}", file=sys.stderr)
             return 1
-        print(f"pushed bundle -> {args.console} (version {version})")
+        kind = "signed bundle" if signature else "unsigned bundle"
+        print(f"pushed {kind} -> {args.console} (version {version})")
     return 0
 
 

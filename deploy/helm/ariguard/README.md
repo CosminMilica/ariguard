@@ -51,13 +51,20 @@ helm upgrade ariguard deploy/helm/ariguard -n ariguard --reuse-values --set agen
 ```
 
 Sign policy pushes with the private key, see [policy signing](../../../docs/policy-signing.md).
-The rulegen CronJob cannot sign its bundles yet, so `rulegen.enabled` fails to render together
-with a public key; run it only with `dev=true` for now.
+The rulegen CronJob signs the bundles it pushes with the private key from a Secret in the release
+namespace, and pushes nothing if that key does not match the agents' public key:
+
+```sh
+kubectl -n ariguard create secret generic ariguard-policy-signing --from-file=policy.key=ariguard-policy.key
+helm upgrade ariguard deploy/helm/ariguard -n ariguard --reuse-values \
+  --set rulegen.enabled=true --set rulegen.signingKey.existingSecret=ariguard-policy-signing
+```
 
 | Requirement | When | Without it |
 |---|---|---|
 | `auth.token` or `auth.existingSecret` | `console.enabled`, `agent.sinkUrl` or `rulegen.enabled` | the console accepts unauthenticated agents and policy pushes |
 | `agent.policySigning.publicKey` | `agent.policySync` with a console | agents load unsigned policy from the console |
+| `rulegen.signingKey.existingSecret` | `rulegen.enabled` with a public key | agents reject every rulegen bundle |
 
 To keep the token out of Helm values, create a Secret with key `token` in both namespaces and
 pass `auth.existingSecret`. The agent namespace must exist first, so create it with the

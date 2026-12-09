@@ -2,7 +2,8 @@
 # Autonomous rule-generation loop (F11): on a schedule, mine the trace corpus + ingest community
 # feeds, link the curated + generated + mined (shadow) rules into a bundle, read per-rule telemetry
 # from the console and promote/retire, then PUT the bundle to the console. Agents poll and hot-swap
-# it (no image rebuild). Talks only HTTP to the console, so it needs no RBAC.
+# it (no image rebuild). Talks only HTTP to the console, so it needs no RBAC. With
+# rulegen.signingKey the bundle is signed, so agents with a policy public key accept it.
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -50,6 +51,12 @@ spec:
                 {{- end }}
                 {{- end }}
                 - --console={{ include "ariguard.consoleUrl" . }}
+                {{- if .Values.rulegen.signingKey.existingSecret }}
+                - --signing-key=/etc/ariguard/signing/policy.key
+                {{- if .Values.agent.policySigning.publicKey }}
+                - --policy-pubkey=/etc/ariguard/pubkey/policy.pub
+                {{- end }}
+                {{- end }}
               {{- if include "ariguard.authEnabled" . }}
               env:
                 {{- include "ariguard.authEnvVar" . | nindent 16 }}
@@ -63,7 +70,33 @@ spec:
               volumeMounts:
                 - name: tmp
                   mountPath: /tmp
+                {{- if .Values.rulegen.signingKey.existingSecret }}
+                - name: signing-key
+                  mountPath: /etc/ariguard/signing
+                  readOnly: true
+                {{- if .Values.agent.policySigning.publicKey }}
+                - name: policy-pubkey
+                  mountPath: /etc/ariguard/pubkey
+                  readOnly: true
+                {{- end }}
+                {{- end }}
           volumes:
             - name: tmp
               emptyDir: {}
+            {{- with .Values.rulegen.signingKey }}
+            {{- if .existingSecret }}
+            - name: signing-key
+              secret:
+                secretName: {{ .existingSecret }}
+                defaultMode: 0440
+                items:
+                  - key: {{ .key }}
+                    path: policy.key
+            {{- if $.Values.agent.policySigning.publicKey }}
+            - name: policy-pubkey
+              configMap:
+                name: ariguard-policy-pubkey
+            {{- end }}
+            {{- end }}
+            {{- end }}
 {{- end }}
