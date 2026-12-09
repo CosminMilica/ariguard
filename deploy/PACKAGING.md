@@ -49,7 +49,8 @@ The raw `deploy/k8s` kustomize stays for quick local dev; Helm is the shipped pa
 Triggers: push to `main`, tags `v*`, and manual `workflow_dispatch`. Each run first calls
 `ci.yml` on the same commit; images are built only if CI passes, and a release also waits for a
 reviewer in the `release` environment. `permissions: {}` at the top; the image job gets
-`contents: read` + `packages: write` + `id-token: write` (keyless signing).
+`contents: read` + `packages: write` + `id-token: write` (keyless signing) + `attestations: write`,
+and only the release-assets job gets `contents: write`.
 
 Releases come from release-please (P.5): on every push to `main` it opens or updates the release
 PR, which bumps `VERSION`, the chart `version`/`appVersion` and `CHANGELOG.md` together from the
@@ -59,15 +60,35 @@ workflow, so `release.yml` does not wait for one. A `v*` tag pushed by hand stil
 
 Steps:
 1. `docker/setup-qemu-action` + `docker/setup-buildx-action`; `docker login ghcr.io` with `GITHUB_TOKEN`.
-2. `make images-ghcr IMAGE_TAGS=...`: builds the BPF objects once (arch-independent bytecode) and a
+2. `make images-ghcr IMAGE_TAGS=sha-<short>`: builds the BPF objects once (arch-independent bytecode) and a
    static agent per arch (`bin/linux_<arch>/ariguard-agent`, `CGO_ENABLED=0 -trimpath`, version
    ldflags), then `docker buildx build --platform linux/amd64,linux/arm64 --push` for the 4 images.
    The agent image picks its binary by `TARGETARCH` and ships `ariguard.bpf.o` and `ariguard-ev.bpf.o`;
-   the console builds cross-compile on the build platform, so only rulegen's `pip install` runs under QEMU.
-3. `make images-check`: every image has a linux/amd64 and a linux/arm64 manifest.
-4. Tags per image: `sha-<short>` always; `edge` on `main`; `X.Y.Z` and `X.Y` on a release (no `v` prefix, no `latest`). The release version must match `VERSION` or the release fails.
-5. On a release: `helm push` the chart to `oci://ghcr.io/cosminmilica/charts` and `cosign sign` it by digest (keyless, the workflow's identity), so `helm install oci://ghcr.io/cosminmilica/charts/ariguard --version X.Y.Z` works.
-6. First publish: mark each package **public** in the repo's package settings (one-time), the chart included.
+   the console builds cross-compile on the build platform, so only rulegen's `pip install` and the
+   frontend's `apk` upgrade run under QEMU. Only the `sha-<short>` tag is pushed at this point.
+3. `make images-check images-digests`: every image has a linux/amd64 and a linux/arm64 manifest;
+   from here on each image is used by its index digest (`bin/images.txt`).
+4. `make images-scan` (P.4 gate): trivy on every image and platform; any fixable CRITICAL
+   vulnerability fails the run, so nothing past `sha-<short>` is published. No ignore file.
+5. `make images-sign`: a syft SPDX SBOM per image and platform, `cosign sign --recursive` on the
+   index digest (index + platform images), `cosign attest --type spdxjson` of each SBOM on its
+   platform digest; then `actions/attest-build-provenance` per image, pushed to GHCR.
+6. `make images-tag`: adds `edge` on `main`, `X.Y.Z` and `X.Y` on a release (no `v` prefix, no
+   `latest`) to the same digests, and fails if a tag lands on another digest. The release version
+   must match `VERSION` or the release fails.
+7. On a release: `helm push` the chart to `oci://ghcr.io/cosminmilica/charts`, `cosign sign` it by
+   digest (keyless, the workflow's identity) and attest its provenance, so
+   `helm install oci://ghcr.io/cosminmilica/charts/ariguard --version X.Y.Z` works.
+8. On a release, the release-assets job uploads to the GitHub release: `ariguard-agent-linux-{amd64,arm64}`,
+   the chart `.tgz`, the 8 SBOMs, `checksums.txt` and its `cosign sign-blob` bundle
+   `checksums.txt.sigstore.json`, plus one provenance attestation over every file in `checksums.txt`.
+   A hand-pushed `v*` tag without a GitHub release gets one.
+9. First publish: mark each package **public** in the repo's package settings (one-time), the chart included.
+
+Verify a release with `make verify-release V=X.Y.Z` (cosign, gh): every image's signature, its
+SBOM attestation per platform and its provenance, then the chart, then the release assets against
+the signed `checksums.txt`. `make verify-images V=edge` checks the `edge` images only. The trivy and
+syft versions are pinned with their sha256 in `.github/actions/setup` (input `supply-chain`), like helm.
 
 ## 3. Open points (thought-through)
 - **Versioning**: the `VERSION` file is the single source. The Makefile, image tags and the chart `version`/`appVersion` follow it; `make ci-version` fails on drift. `edge` tracks `main`; there is no `latest`.

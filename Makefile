@@ -1,7 +1,7 @@
 .PHONY: image kind-load help dev-up kubeconfig dev-down build build-bpf build-agent build-go build-compiler proto golden deploy load-policy demo-escape test fmt clean \
 	cover ci ci-hygiene ci-unit ci-scenarios ci-contract ci-bpf ci-kernel ci-kernel-host compile-gen ci-rulegen ci-rulegen-host ci-e2e ci-security \
 	ci-helm ci-helm-install ci-version chart-package verifier-baseline verifier-baseline-ci \
-	ci-lab scenarios lab-vm-up lab-vm-down lab-up lab-down images-ghcr images-check
+	ci-lab scenarios lab-vm-up lab-vm-down lab-up lab-down images-ghcr images-check images-digests images-scan images-sbom images-sign images-tag verify-images verify-release
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}'
@@ -370,6 +370,90 @@ images-check: ## Every image at the first IMAGE_TAGS tag has a manifest for each
 		done; \
 		echo "$$ref: $$(echo $$have | tr ' ' ,)"; \
 	done
+
+IMAGE_REFS ?= $(foreach i,$(IMAGES),$(REGISTRY)/$(i):$(firstword $(IMAGE_TAGS)))
+image_name  = n=$${ref\#\#*/}; n=$${n%@*}; n=$${n%:*}
+platform_digest = docker buildx imagetools inspect --raw $(1) \
+	| jq -r --arg a $(2) '.manifests[] | select(.platform.os == "linux" and .platform.architecture == $$a) | .digest'
+
+images-digests: ## Each image at the first IMAGE_TAGS tag as <repo>@<index digest>, one per line in bin/images.txt
+	@mkdir -p bin
+	@for img in $(IMAGES); do \
+		d=$$(docker buildx imagetools inspect $(REGISTRY)/$$img:$(firstword $(IMAGE_TAGS)) --format '{{.Manifest.Digest}}') || exit 1; \
+		echo "$(REGISTRY)/$$img@$$d"; \
+	done > bin/images.txt
+	@cat bin/images.txt
+
+images-scan: ## Trivy gate: no fixable CRITICAL vulnerability in any IMAGE_REFS image, for each of PLATFORMS
+	@rc=0; for ref in $(IMAGE_REFS); do \
+		for p in $(subst $(comma), ,$(PLATFORMS)); do \
+			echo "trivy $$ref $$p"; \
+			trivy image --quiet --image-src remote --scanners vuln --severity CRITICAL --ignore-unfixed --exit-code 1 \
+				--platform $$p $$ref || rc=1; \
+		done; \
+	done; exit $$rc
+
+images-sbom: ## SPDX SBOM per IMAGE_REFS image and platform into bin/sbom/<image>-<arch>.spdx.json
+	@mkdir -p bin/sbom
+	@for ref in $(IMAGE_REFS); do \
+		$(image_name); \
+		for p in $(subst $(comma), ,$(PLATFORMS)); do \
+			out=bin/sbom/$$n-$${p#linux/}.spdx.json; \
+			syft scan --quiet --platform $$p -o spdx-json=$$out registry:$$ref || exit 1; \
+			echo "$$out"; \
+		done; \
+	done
+
+images-sign: images-sbom ## cosign: sign each IMAGE_REFS digest (index + platforms) and attest each platform's SBOM
+	@for ref in $(IMAGE_REFS); do \
+		$(image_name); \
+		cosign sign --yes --recursive $$ref || exit 1; \
+		for p in $(subst $(comma), ,$(PLATFORMS)); do \
+			a=$${p#linux/}; \
+			d=$$($(call platform_digest,$$ref,$$a)); \
+			[ -n "$$d" ] || { echo "$$ref: no $$p manifest"; exit 1; }; \
+			cosign attest --yes --type spdxjson --predicate bin/sbom/$$n-$$a.spdx.json $${ref%@*}@$$d || exit 1; \
+		done; \
+	done
+
+images-tag: ## Add TAGS to each IMAGE_REFS digest without rebuilding; fails if a tag ends up on another digest
+	@for ref in $(IMAGE_REFS); do \
+		for t in $(TAGS); do \
+			docker buildx imagetools create --tag $${ref%@*}:$$t $$ref || exit 1; \
+			got=$$(docker buildx imagetools inspect $${ref%@*}:$$t --format '{{.Manifest.Digest}}'); \
+			[ "$$got" = "$${ref#*@}" ] || { echo "$${ref%@*}:$$t is $$got, want $${ref#*@}"; exit 1; }; \
+			echo "$${ref%@*}:$$t -> $$got"; \
+		done; \
+	done
+
+GH_REPO_SLUG := CosminMilica/ariguard
+V            ?= $(VERSION)
+COSIGN_ID    := --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+	--certificate-identity-regexp '^https://github.com/$(GH_REPO_SLUG)/\.github/workflows/release\.yml@refs/(heads/main|tags/v.*)$$'
+GH_ATTEST    := gh attestation verify --repo $(GH_REPO_SLUG) --signer-workflow $(GH_REPO_SLUG)/.github/workflows/release.yml
+
+verify-images: ## Verify the images at tag V (default VERSION, or V=edge): signature, SBOM per platform, provenance
+	@for img in $(IMAGES); do \
+		ref=$(REGISTRY)/$$img:$(V); \
+		cosign verify $(COSIGN_ID) $$ref > /dev/null || exit 1; \
+		for p in $(subst $(comma), ,$(PLATFORMS)); do \
+			d=$$($(call platform_digest,$$ref,$${p#linux/})); \
+			[ -n "$$d" ] || { echo "$$ref: no $$p manifest"; exit 1; }; \
+			cosign verify-attestation --type spdxjson $(COSIGN_ID) $(REGISTRY)/$$img@$$d > /dev/null || exit 1; \
+		done; \
+		$(GH_ATTEST) oci://$$ref > /dev/null || exit 1; \
+		echo "$$ref: signed, SBOM attested for $(PLATFORMS), provenance OK"; \
+	done
+
+verify-release: verify-images ## verify-images, plus the signed chart and the release assets (checksums, signature, provenance) of V
+	@cosign verify $(COSIGN_ID) $(REGISTRY)/charts/ariguard:$(V) > /dev/null
+	@$(GH_ATTEST) oci://$(REGISTRY)/charts/ariguard:$(V) > /dev/null
+	@echo "$(REGISTRY)/charts/ariguard:$(V): signed, provenance OK"
+	@d=$$(mktemp -d) && gh release download v$(V) -R $(GH_REPO_SLUG) -D $$d && cd $$d && \
+		cosign verify-blob $(COSIGN_ID) --bundle checksums.txt.sigstore.json checksums.txt && \
+		shasum -a 256 -c checksums.txt && \
+		for f in $$(awk '{print $$2}' checksums.txt); do $(GH_ATTEST) $$f > /dev/null || exit 1; done && \
+		echo "v$(V): $$(wc -l < checksums.txt | tr -d ' ') release assets match the signed checksums.txt and have provenance ($$d)"
 
 clean: ## Remove build artifacts
 	cd bpf && cargo clean
