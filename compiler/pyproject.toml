@@ -3,7 +3,7 @@ name = "ariguard-compiler"
 version = "0.1.0"
 description = "Compile threat intelligence (ATT&CK / Sigma / syscall traces) into AriGuard in-kernel FSM transition tables."
 requires-python = ">=3.11"
-dependencies = ["PyYAML>=6.0"]
+dependencies = ["PyYAML>=6.0", "cryptography>=46"]
 
 [project.optional-dependencies]
 test = ["pytest>=8", "pytest-cov>=5"]

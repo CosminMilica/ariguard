@@ -28,7 +28,7 @@ must_fail() {
 must_fail 'auth.token (or auth.existingSecret) is required'
 must_fail 'agent.policySigning.publicKey is required'
 must_fail 'not both' "${prod[@]}" --set auth.existingSecret=tok
-must_fail 'rulegen.enabled cannot be combined' "${prod[@]}" --set rulegen.enabled=true
+must_fail 'rulegen.signingKey.existingSecret is required' "${prod[@]}" --set rulegen.enabled=true
 
 out=$(render --set dev=true)
 validate <<<"$out"
@@ -46,7 +46,18 @@ validate <<<"$out"
 ! grep -q 'name: ariguard-auth' <<<"$out" || fail "existingSecret still renders the chart's Secret"
 grep -q 'name: tok' <<<"$out" || fail "existingSecret is not referenced"
 
+out=$(render "${prod[@]}" --set rulegen.enabled=true --set rulegen.signingKey.existingSecret=sk)
+validate <<<"$out"
+job=$(awk '/^kind: CronJob/,/^---/' <<<"$out")
+grep -q -- '--signing-key=/etc/ariguard/signing/policy.key' <<<"$job" || fail "rulegen does not get the signing key"
+grep -q -- '--policy-pubkey=/etc/ariguard/pubkey/policy.pub' <<<"$job" || fail "rulegen does not check against the agents' key"
+grep -q 'secretName: sk' <<<"$job" || fail "rulegen does not mount the signing Secret"
+cms=$(grep -A1 '^  name: ariguard-policy-pubkey$' <<<"$out" | sed -n 's/^  namespace: //p' | sort | xargs)
+[[ $cms == "$(printf '%s\n' "$ns" ariguard-agent | sort | xargs)" ]] || fail "public key ConfigMap in [$cms], want the release and the agent namespace"
+
 render --set console.enabled=false >/dev/null
-render --set dev=true --set auth.token=ci --set rulegen.enabled=true | validate
+out=$(render --set dev=true --set auth.token=ci --set rulegen.enabled=true)
+validate <<<"$out"
+! grep -q -- '--signing-key' <<<"$out" || fail "rulegen signs without a signing key"
 render "${prod[@]}" --set agent.prometheusRule.enabled=true --set-string agent.prometheusRule.labels.release=prom | validate
 echo "PASS: chart renders safe defaults and refuses unsafe configurations"

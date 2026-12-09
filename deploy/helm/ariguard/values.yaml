@@ -115,6 +115,14 @@ rulegen:
   promotion:
     minDays: ""
     minHits: ""
+  # Policy-signing private key for the bundles rulegen pushes: an existing Secret in the release
+  # namespace holding the .key file from `ariguard-ctl keygen`. Required when agents verify policy
+  # (agent.policySigning.publicKey with agent.policySync and a console); the job also checks its
+  # signature against that public key and pushes nothing on a mismatch. Create it with
+  #   kubectl -n <namespace> create secret generic ariguard-policy-signing --from-file=policy.key=ariguard-policy.key
+  signingKey:
+    existingSecret: ""
+    key: policy.key
   resources:
     requests:
       cpu: 50m

@@ -1,14 +1,22 @@
 {{- if .Values.agent.policySigning.publicKey }}
 # Policy-signing public key (C2). Mounted into the agent, which verifies every control-plane policy
-# bundle against it before loading it into the kernel. The key is public, so a ConfigMap is fine; the
-# matching private key stays with the signing pusher (ariguard-ctl policy push), never in the cluster.
+# bundle against it before loading it into the kernel. The key is public, so a ConfigMap is fine. A
+# signing rulegen job reads it too, from the release namespace, to check its own signature before it
+# pushes; its private key comes from rulegen.signingKey.existingSecret.
+{{- $nss := list (include "ariguard.agentNamespace" .) }}
+{{- if and .Values.rulegen.enabled .Values.rulegen.signingKey.existingSecret (not (has .Release.Namespace $nss)) }}
+{{- $nss = append $nss .Release.Namespace }}
+{{- end }}
+{{- range $nss }}
+---
 apiVersion: v1
 kind: ConfigMap
 metadata:
   name: ariguard-policy-pubkey
-  namespace: {{ include "ariguard.agentNamespace" . }}
+  namespace: {{ . }}
   labels:
-    {{- include "ariguard.labels" . | nindent 4 }}
+    {{- include "ariguard.labels" $ | nindent 4 }}
 data:
-  policy.pub: {{ .Values.agent.policySigning.publicKey | quote }}
+  policy.pub: {{ $.Values.agent.policySigning.publicKey | quote }}
+{{- end }}
 {{- end }}
