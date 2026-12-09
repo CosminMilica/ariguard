@@ -62,6 +62,13 @@ On `main`, release-please keeps a release PR open (P.5). Merging it tags `vX.Y.Z
 (the squash-merge message) must be `type(scope): summary`, e.g. `feat(P.5): publish the chart`;
 `pr-title.yml` checks it on every PR.
 
+Supply chain (P.4): images are pushed as `sha-<short>` only, then trivy fails the run on any
+fixable CRITICAL vulnerability; images that pass are signed with cosign (keyless), get a syft SPDX
+SBOM attestation per platform and GitHub build provenance, and only then are tagged `edge` or
+`X.Y.Z`/`X.Y`. A release also uploads the static agent binaries, the chart, the SBOMs and a signed
+`checksums.txt` to the GitHub release. trivy and syft come from pinned releases checked against their
+sha256. `make verify-release V=X.Y.Z` checks all of it; see `deploy/PACKAGING.md` §2.
+
 ## Kernel matrix (G4)
 
 [vimto](https://github.com/lmb/vimto) boots each kernel from `ghcr.io/cilium/ci-kernels` and

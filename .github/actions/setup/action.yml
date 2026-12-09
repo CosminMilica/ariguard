@@ -29,6 +29,25 @@ inputs:
   helm-sha256-arm64:
     description: sha256 of helm-v<helm-version>-linux-arm64.tar.gz; change it together with helm-version
     default: "4c29e286b279d170fa048ddfc3e4e83dcd069ca9c52102766ba672d7149e694d"
+  supply-chain:
+    description: Install trivy and syft from pinned releases, checked against their sha256
+    default: "false"
+  trivy-version:
+    default: "0.77.0"
+  trivy-sha256:
+    description: sha256 of trivy_<trivy-version>_Linux-64bit.tar.gz; change it together with trivy-version
+    default: "c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6"
+  trivy-sha256-arm64:
+    description: sha256 of trivy_<trivy-version>_Linux-ARM64.tar.gz; change it together with trivy-version
+    default: "fd74c0251b136a68532f1cdbe38c3a52c2da1b4f11b0b81f643babfbc36ca595"
+  syft-version:
+    default: "1.57.2"
+  syft-sha256:
+    description: sha256 of syft_<syft-version>_linux_amd64.tar.gz; change it together with syft-version
+    default: "ad92bd3ec1b94a3df01d4d0aec199afa9c42b72e86da436ff5f837914d32706b"
+  syft-sha256-arm64:
+    description: sha256 of syft_<syft-version>_linux_arm64.tar.gz; change it together with syft-version
+    default: "8efe605309c98798e1ee0cffdcf8c05ca26819b4cd44c0b03650f1e963e9bdb6"
 
 runs:
   using: composite
@@ -71,6 +90,32 @@ runs:
         echo "${sha}  $RUNNER_TEMP/helm.tgz" | sha256sum -c -
         sudo tar -xzf "$RUNNER_TEMP/helm.tgz" -C /usr/local/bin --strip-components=1 "linux-${arch}/helm"
         helm version
+
+    - if: inputs.supply-chain == 'true'
+      shell: bash
+      env:
+        TRIVY_VERSION: ${{ inputs.trivy-version }}
+        TRIVY_AMD64: ${{ inputs.trivy-sha256 }}
+        TRIVY_ARM64: ${{ inputs.trivy-sha256-arm64 }}
+        SYFT_VERSION: ${{ inputs.syft-version }}
+        SYFT_AMD64: ${{ inputs.syft-sha256 }}
+        SYFT_ARM64: ${{ inputs.syft-sha256-arm64 }}
+      run: |
+        case "$(uname -m)" in
+          x86_64) trivy_arch=64bit syft_arch=amd64 trivy_sha=$TRIVY_AMD64 syft_sha=$SYFT_AMD64 ;;
+          aarch64) trivy_arch=ARM64 syft_arch=arm64 trivy_sha=$TRIVY_ARM64 syft_sha=$SYFT_ARM64 ;;
+          *) echo "no trivy/syft checksum for $(uname -m)"; exit 1 ;;
+        esac
+        curl -fsSL -o "$RUNNER_TEMP/trivy.tgz" \
+          "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-${trivy_arch}.tar.gz"
+        curl -fsSL -o "$RUNNER_TEMP/syft.tgz" \
+          "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_linux_${syft_arch}.tar.gz"
+        echo "${trivy_sha}  $RUNNER_TEMP/trivy.tgz" | sha256sum -c -
+        echo "${syft_sha}  $RUNNER_TEMP/syft.tgz" | sha256sum -c -
+        sudo tar -xzf "$RUNNER_TEMP/trivy.tgz" -C /usr/local/bin trivy
+        sudo tar -xzf "$RUNNER_TEMP/syft.tgz" -C /usr/local/bin syft
+        trivy --version
+        syft version
 
     - if: inputs.python == 'true'
       uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0

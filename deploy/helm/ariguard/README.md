@@ -39,6 +39,11 @@ helm upgrade --install ariguard oci://ghcr.io/cosminmilica/charts/ariguard --ver
   --set-file agent.policySigning.publicKey=ariguard-policy.pub
 ```
 
+The images the chart pulls are signed with the same identity and carry an SPDX SBOM per platform
+and GitHub build provenance (`gh attestation verify oci://ghcr.io/cosminmilica/ariguard-agent:X.Y.Z --repo CosminMilica/ariguard`).
+From a checkout, `make verify-release V=X.Y.Z` checks the chart, every image and the release
+assets; see [PACKAGING.md](../../PACKAGING.md) §2.
+
 A fresh install is **detect-only**. Turn on kill once the alerts look right:
 
 ```sh
