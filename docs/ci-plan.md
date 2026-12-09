@@ -56,6 +56,12 @@ environment. Jobs get the least permissions they need (`contents: read`, plus `p
 for the image job). Actions are pinned by commit SHA (`@<sha> # vX.Y.Z`, kept current by
 Dependabot) and helm comes from a pinned release checked against its sha256.
 
+On `main`, release-please keeps a release PR open (P.5). Merging it tags `vX.Y.Z`, writes
+`CHANGELOG.md`, and the same run publishes the images and the cosign-signed chart to
+`oci://ghcr.io/cosminmilica/charts`. release-please reads conventional commits only, so PR titles
+(the squash-merge message) must be `type(scope): summary`, e.g. `feat(P.5): publish the chart`;
+`pr-title.yml` checks it on every PR.
+
 ## Kernel matrix (G4)
 
 [vimto](https://github.com/lmb/vimto) boots each kernel from `ghcr.io/cilium/ci-kernels` and
@@ -90,9 +96,11 @@ Phase 2 LSM tests need `lsm=...,bpf` on the cmdline, which the runner can't set:
 .github/
 ├── actions/setup/            composite: Go + optional Rust/bpf-linker/Python/helm
 ├── workflows/ci.yml          pipeline: checks → Build BPF → kernel matrix + e2e → CI
-├── workflows/release.yml     ci.yml on the same commit → images to GHCR (tags: release environment)
+├── workflows/release.yml     ci.yml on the same commit → release-please → images + signed chart to GHCR
+├── workflows/pr-title.yml    conventional PR titles (release-please input)
 └── dependabot.yml            gomod, cargo, pip, actions (weekly, grouped)
 .golangci.yml                 default linters, includes the integration tag
+release-please-config.json    release PR: VERSION, chart version/appVersion, CHANGELOG.md
 .vimto.toml                   kernel VM config for G4
 bpf/deny.toml                 cargo-deny policy
 Makefile                      ci ci-hygiene ci-unit ci-contract ci-bpf ci-kernel ci-e2e ci-security ci-helm ci-helm-install verifier-baseline verifier-baseline-ci

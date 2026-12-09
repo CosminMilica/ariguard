@@ -47,9 +47,15 @@ The raw `deploy/k8s` kustomize stays for quick local dev; Helm is the shipped pa
 ## 2. CI — build + push to GHCR (`.github/workflows/release.yml`)
 
 Triggers: push to `main`, tags `v*`, and manual `workflow_dispatch`. Each run first calls
-`ci.yml` on the same commit; images are built only if CI passes, and a tag also waits for a
+`ci.yml` on the same commit; images are built only if CI passes, and a release also waits for a
 reviewer in the `release` environment. `permissions: {}` at the top; the image job gets
-`contents: read` + `packages: write`.
+`contents: read` + `packages: write` + `id-token: write` (keyless signing).
+
+Releases come from release-please (P.5): on every push to `main` it opens or updates the release
+PR, which bumps `VERSION`, the chart `version`/`appVersion` and `CHANGELOG.md` together from the
+conventional commits since the last release. Merging it creates the tag `vX.Y.Z` and the GitHub
+release, and the same run publishes that version: a tag pushed with `GITHUB_TOKEN` starts no
+workflow, so `release.yml` does not wait for one. A `v*` tag pushed by hand still publishes.
 
 Steps:
 1. `docker/setup-qemu-action` + `docker/setup-buildx-action`; `docker login ghcr.io` with `GITHUB_TOKEN`.
@@ -59,11 +65,9 @@ Steps:
    The agent image picks its binary by `TARGETARCH` and ships `ariguard.bpf.o` and `ariguard-ev.bpf.o`;
    the console builds cross-compile on the build platform, so only rulegen's `pip install` runs under QEMU.
 3. `make images-check`: every image has a linux/amd64 and a linux/arm64 manifest.
-4. Tags per image: `sha-<short>` always; `edge` on `main`; `X.Y.Z` and `X.Y` on a release tag `vX.Y.Z` (no `v` prefix, no `latest`). The tag must match `VERSION` or the release fails.
-5. First publish: mark each package **public** in the repo's package settings (one-time).
-
-Optional on `v*` tags: `helm package` + `helm push` the chart as an **OCI artifact** to
-`oci://ghcr.io/cosminmilica/charts`, so `helm install oci://ghcr.io/cosminmilica/charts/ariguard --version X.Y.Z` works.
+4. Tags per image: `sha-<short>` always; `edge` on `main`; `X.Y.Z` and `X.Y` on a release (no `v` prefix, no `latest`). The release version must match `VERSION` or the release fails.
+5. On a release: `helm push` the chart to `oci://ghcr.io/cosminmilica/charts` and `cosign sign` it by digest (keyless, the workflow's identity), so `helm install oci://ghcr.io/cosminmilica/charts/ariguard --version X.Y.Z` works.
+6. First publish: mark each package **public** in the repo's package settings (one-time), the chart included.
 
 ## 3. Open points (thought-through)
 - **Versioning**: the `VERSION` file is the single source. The Makefile, image tags and the chart `version`/`appVersion` follow it; `make ci-version` fails on drift. `edge` tracks `main`; there is no `latest`.
