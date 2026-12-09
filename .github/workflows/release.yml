@@ -1,8 +1,10 @@
 name: Release
 
 # Build the four images for linux/amd64 and linux/arm64 and push them to GHCR (public). CI runs
-# first on the same commit and nothing is published unless it passes; a tag also waits for
-# approval in the `release` environment (P.2). See deploy/PACKAGING.md.
+# first on the same commit and nothing is published unless it passes; a release also waits for
+# approval in the `release` environment (P.2). On main, release-please keeps the release PR open;
+# merging it creates the tag, and this same run publishes the version images and the signed
+# chart, since a tag pushed with GITHUB_TOKEN starts no workflow (P.5). See deploy/PACKAGING.md.
 
 on:
   push:
@@ -27,30 +29,60 @@ jobs:
     permissions:
       contents: read
 
+  release-please:
+    name: Release PR
+    needs: ci
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    outputs:
+      release_created: ${{ steps.rp.outputs.release_created }}
+      version: ${{ steps.rp.outputs.version }}
+    steps:
+      - id: rp
+        uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        with:
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+
   images:
     name: Build & push images
-    needs: ci
+    needs: [ci, release-please]
+    # release-please only runs on main pushes; tags and manual runs publish without it.
+    if: ${{ !cancelled() && needs.ci.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.release-please.result) }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
-    environment: ${{ github.ref_type == 'tag' && 'release' || '' }}
+    environment: ${{ (github.ref_type == 'tag' || needs.release-please.outputs.release_created == 'true') && 'release' || '' }}
     permissions:
       contents: read
       packages: write
+      id-token: write
+    env:
+      RELEASE: ${{ github.ref_type == 'tag' || needs.release-please.outputs.release_created == 'true' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Check version
         env:
           REF_NAME: ${{ github.ref_name }}
           REF_TYPE: ${{ github.ref_type }}
+          RP_VERSION: ${{ needs.release-please.outputs.version }}
         run: |
           make ci-version
           version="$(cat VERSION)"
           if [ "$REF_TYPE" = tag ] && [ "${REF_NAME#v}" != "$version" ]; then
             echo "tag $REF_NAME does not match VERSION $version"; exit 1
           fi
+          if [ -n "$RP_VERSION" ] && [ "$RP_VERSION" != "$version" ]; then
+            echo "release-please released $RP_VERSION but VERSION is $version"; exit 1
+          fi
       - uses: ./.github/actions/setup
         with:
           bpf-linker: "true"
+          helm: ${{ env.RELEASE }}
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Log in to GHCR
@@ -61,24 +93,31 @@ jobs:
       - name: Build + push (amd64 + arm64)
         env:
           REF_NAME: ${{ github.ref_name }}
-          REF_TYPE: ${{ github.ref_type }}
           SHA: ${{ github.sha }}
         run: |
           version="$(cat VERSION)"
           tags="sha-${SHA:0:7}"
-          if [ "$REF_TYPE" = tag ]; then
+          if [ "$RELEASE" = true ]; then
             tags="$tags $version"
             case "$version" in *-*) ;; *) tags="$tags ${version%.*}" ;; esac
-          elif [ "$REF_NAME" = main ]; then
+          fi
+          if [ "$REF_NAME" = main ]; then
             tags="$tags edge"
           fi
           make images-ghcr IMAGE_TAGS="$tags"
           make images-check IMAGE_TAGS="$tags"
-      - name: Package chart
-        if: github.ref_type == 'tag'
-        run: make chart-package
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: github.ref_type == 'tag'
-        with:
-          name: helm-chart
-          path: bin/ariguard-*.tgz
+      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        if: env.RELEASE == 'true'
+      - name: Push + sign chart
+        if: env.RELEASE == 'true'
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          echo "$TOKEN" | helm registry login ghcr.io -u "$ACTOR" --password-stdin
+          make chart-package
+          version="$(cat VERSION)"
+          helm push "bin/ariguard-$version.tgz" "oci://$REGISTRY/charts" 2>&1 | tee "$RUNNER_TEMP/push.out"
+          digest="$(sed -n 's/^Digest: *//p' "$RUNNER_TEMP/push.out")"
+          [ -n "$digest" ] || { echo "no digest in helm push output"; exit 1; }
+          cosign sign --yes "$REGISTRY/charts/ariguard@$digest"

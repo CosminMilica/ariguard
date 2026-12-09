@@ -1,0 +1,25 @@
+name: PR title
+
+# Squash merges use the PR title as the commit message, and release-please builds the version and
+# CHANGELOG.md from conventional commits only (P.5).
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions: {}
+
+jobs:
+  conventional:
+    name: Conventional title
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Check
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          re='^(feat|fix|perf|refactor|docs|test|build|ci|chore|revert)(\([^)]+\))?!?: [^ ].*'
+          if [[ ! $TITLE =~ $re ]]; then
+            echo "::error::PR title must be a conventional commit, e.g. 'feat(P.5): publish the chart' or 'fix(agent): …'; got: $TITLE"
+            exit 1
+          fi

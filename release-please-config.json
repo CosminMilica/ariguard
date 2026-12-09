@@ -1,0 +1,18 @@
+{
+  "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
+  "bootstrap-sha": "990a94453961209b31efb87411da117f02f595cb",
+  "include-component-in-tag": false,
+  "packages": {
+    ".": {
+      "release-type": "simple",
+      "initial-version": "0.2.0",
+      "version-file": "VERSION",
+      "changelog-path": "CHANGELOG.md",
+      "bump-minor-pre-major": true,
+      "extra-files": [
+        {"type": "yaml", "path": "deploy/helm/ariguard/Chart.yaml", "jsonpath": "$.version"},
+        {"type": "yaml", "path": "deploy/helm/ariguard/Chart.yaml", "jsonpath": "$.appVersion"}
+      ]
+    }
+  }
+}
