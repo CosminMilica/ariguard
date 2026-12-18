@@ -2,17 +2,21 @@ name: Release
 
 # Build the four images for linux/amd64 and linux/arm64 and push them to GHCR (public). CI runs
 # first on the same commit and nothing is published unless it passes; a release also waits for
-# approval in the `release` environment (P.2). On main, release-please keeps the release PR open;
-# merging it creates the tag, and this same run publishes the version images and the signed
-# chart, since a tag pushed with GITHUB_TOKEN starts no workflow (P.5). Every image passes the
+# approval in the `release` environment (P.2). On main, the version job reads the conventional
+# commits since the last vX.Y.Z tag (testdata/scripts/commits.sh); a feat, fix, perf, revert or
+# breaking change makes this run a release of the next version. Every image passes the
 # trivy gate and is signed, with an SBOM and build provenance, before it gets a public tag (P.4).
 # See deploy/PACKAGING.md.
 
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      version:
+        description: Version to release from main, e.g. 1.0.0; empty takes it from the commits
+        required: false
+        default: ""
 
 permissions: {}
 
@@ -31,57 +35,54 @@ jobs:
     permissions:
       contents: read
 
-  release-please:
-    name: Release PR
-    needs: ci
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+  version:
+    name: Version
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
-      contents: write
-      issues: write
-      pull-requests: write
+      contents: read
     outputs:
-      release_created: ${{ steps.rp.outputs.release_created }}
-      version: ${{ steps.rp.outputs.version }}
+      version: ${{ steps.next.outputs.version }}
     steps:
-      - id: rp
-        uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          config-file: release-please-config.json
-          manifest-file: .release-please-manifest.json
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Next version
+        id: next
+        env:
+          FORCED: ${{ inputs.version }}
+        run: |
+          version=${FORCED:-$(testdata/scripts/commits.sh next-version)}
+          if [ -z "$version" ]; then
+            echo "No feat, fix, perf, revert or breaking change since the last release: nothing to release."
+          elif ! [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::$version is not X.Y.Z"; exit 1
+          elif git rev-parse -q --verify "refs/tags/v$version" > /dev/null; then
+            echo "::error::v$version is already released"; exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Release: ${version:-none}" >> "$GITHUB_STEP_SUMMARY"
 
   images:
     name: Build & push images
-    needs: [ci, release-please]
-    # release-please only runs on main pushes; tags and manual runs publish without it.
-    if: ${{ !cancelled() && needs.ci.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.release-please.result) }}
+    needs: [ci, version]
+    # version only runs on main; manual runs on other branches publish sha-<short> only.
+    if: ${{ !cancelled() && needs.ci.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.version.result) }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
-    environment: ${{ (github.ref_type == 'tag' || needs.release-please.outputs.release_created == 'true') && 'release' || '' }}
+    environment: ${{ needs.version.outputs.version != '' && 'release' || '' }}
     permissions:
       contents: read
       packages: write
       id-token: write
       attestations: write
     env:
-      RELEASE: ${{ github.ref_type == 'tag' || needs.release-please.outputs.release_created == 'true' }}
+      RELEASE: ${{ needs.version.outputs.version != '' }}
+      VERSION: ${{ needs.version.outputs.version || '0.0.0-dev' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Check version
-        env:
-          REF_NAME: ${{ github.ref_name }}
-          REF_TYPE: ${{ github.ref_type }}
-          RP_VERSION: ${{ needs.release-please.outputs.version }}
-        run: |
-          make ci-version
-          version="$(cat VERSION)"
-          if [ "$REF_TYPE" = tag ] && [ "${REF_NAME#v}" != "$version" ]; then
-            echo "tag $REF_NAME does not match VERSION $version"; exit 1
-          fi
-          if [ -n "$RP_VERSION" ] && [ "$RP_VERSION" != "$version" ]; then
-            echo "release-please released $RP_VERSION but VERSION is $version"; exit 1
-          fi
       - uses: ./.github/actions/setup
         with:
           bpf-linker: "true"
@@ -140,11 +141,9 @@ jobs:
         env:
           REF_NAME: ${{ github.ref_name }}
         run: |
-          version="$(cat VERSION)"
           tags=""
           if [ "$RELEASE" = true ]; then
-            tags="$version"
-            case "$version" in *-*) ;; *) tags="$tags ${version%.*}" ;; esac
+            tags="$VERSION ${VERSION%.*}"
           fi
           if [ "$REF_NAME" = main ]; then
             tags="$tags edge"
@@ -161,8 +160,7 @@ jobs:
         run: |
           echo "$TOKEN" | helm registry login ghcr.io -u "$ACTOR" --password-stdin
           make chart-package
-          version="$(cat VERSION)"
-          helm push "bin/ariguard-$version.tgz" "oci://$REGISTRY/charts" 2>&1 | tee "$RUNNER_TEMP/push.out"
+          helm push "bin/ariguard-$VERSION.tgz" "oci://$REGISTRY/charts" 2>&1 | tee "$RUNNER_TEMP/push.out"
           digest="$(sed -n 's/^Digest: *//p' "$RUNNER_TEMP/push.out")"
           [ -n "$digest" ] || { echo "no digest in helm push output"; exit 1; }
           cosign sign --yes "$REGISTRY/charts/ariguard@$digest"
@@ -187,8 +185,8 @@ jobs:
 
   release-assets:
     name: Release assets
-    needs: [release-please, images]
-    if: ${{ !cancelled() && needs.images.result == 'success' && (github.ref_type == 'tag' || needs.release-please.outputs.release_created == 'true') }}
+    needs: [version, images]
+    if: ${{ !cancelled() && needs.images.result == 'success' && needs.version.outputs.version != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -196,9 +194,6 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-assets
@@ -218,12 +213,11 @@ jobs:
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-checksums: dist/checksums.txt
-      - name: Upload to the GitHub release
+      # Tag and release only after every image, the chart and the assets are published and signed.
+      - name: Tag and publish the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          tag="v$(cat VERSION)"
-          if ! gh release view "$tag" > /dev/null 2>&1; then
-            gh release create "$tag" --verify-tag --title "$tag" --generate-notes
-          fi
-          gh release upload "$tag" dist/* --clobber
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.version.outputs.version }}
+          SHA: ${{ github.sha }}
+        run: gh release create "v$VERSION" --target "$SHA" --title "v$VERSION" --generate-notes dist/*

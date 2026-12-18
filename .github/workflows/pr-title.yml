@@ -1,7 +1,7 @@
 name: PR title
 
-# Squash merges use the PR title as the commit message, and release-please builds the version and
-# CHANGELOG.md from conventional commits only (P.5).
+# Squash merges use the PR title as the commit message, and the release workflow takes the next
+# version from those commits (testdata/scripts/commits.sh).
 on:
   pull_request:
     types: [opened, edited, reopened, synchronize]
