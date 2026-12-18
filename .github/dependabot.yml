@@ -37,9 +37,7 @@ updates:
     schedule:
       interval: weekly
   - package-ecosystem: github-actions
-    directories:
-      - /
-      - /.github/actions/setup
+    directory: /
     schedule:
       interval: weekly
     groups:

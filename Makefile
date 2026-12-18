@@ -208,12 +208,13 @@ verifier-baseline: ## Rewrite the verifier baseline from vimto runs on VERIFIER_
 			go test -tags integration -count=1 -run '^TestVerifierStats$$' ./agent/internal/integration || exit 1; \
 	done
 
-verifier-baseline-ci: ## Rewrite the verifier baseline from the verifier-* artifacts of CI run RUN (gh, jq)
+verifier-baseline-ci: ## Rewrite the verifier baseline from the kernel jobs' artifacts of CI run RUN (gh, jq)
 	@test -n "$(RUN)" || { echo "usage: make verifier-baseline-ci RUN=<run id>"; exit 1; }
 	rm -rf bin/verifier-ci && mkdir -p $(dir $(VERIFIER_BASELINE))
-	gh run download $(RUN) -p 'verifier-*' -D bin/verifier-ci
+	gh run download $(RUN) -p 'arix-artifact-kernel-*' -D bin/verifier-ci
+	for a in bin/verifier-ci/*/artifacts.tar.gz; do tar -xzf "$$a" -C "$$(dirname "$$a")"; done
 	jq -S -s 'map(select(.baselined) | {(.kernel): ([.programs[] | select(.insns != null) | {(.program): {insns, peak_states}}] | add)}) | add' \
-		bin/verifier-ci/*/*.json > $(VERIFIER_BASELINE)
+		bin/verifier-ci/*/bin/verifier/*.json > $(VERIFIER_BASELINE)
 
 GEN_SIGMA_DIR := compiler/rules/sigma/generated
 GEN_BUNDLE    := $(CURDIR)/bin/gen.bin
@@ -427,9 +428,13 @@ images-tag: ## Add TAGS to each IMAGE_REFS digest without rebuilding; fails if a
 
 GH_REPO_SLUG := CosminMilica/ariguard
 V            ?= edge
+# arix signs from main; releases up to 0.2.0 were signed by SIGNER=$(GH_REPO_SLUG)/.github/workflows/release.yml.
+SIGNER       ?= CosminMilica/arix/.github/workflows/pipeline.yml
 COSIGN_ID    := --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-	--certificate-identity-regexp '^https://github.com/$(GH_REPO_SLUG)/\.github/workflows/release\.yml@refs/(heads/main|tags/v.*)$$'
-GH_ATTEST    := gh attestation verify --repo $(GH_REPO_SLUG) --signer-workflow $(GH_REPO_SLUG)/.github/workflows/release.yml
+	--certificate-identity-regexp '^https://github.com/$(subst .,\.,$(SIGNER))@' \
+	--certificate-github-workflow-repository $(GH_REPO_SLUG) \
+	--certificate-github-workflow-ref refs/heads/main
+GH_ATTEST    := gh attestation verify --repo $(GH_REPO_SLUG) --signer-workflow $(SIGNER)
 
 verify-images: ## Verify the images at tag V (default edge, or V=X.Y.Z): signature, SBOM per platform, provenance
 	@for img in $(IMAGES); do \

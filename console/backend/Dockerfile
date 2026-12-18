@@ -8,7 +8,7 @@ COPY . ./
 RUN CGO_ENABLED=0 GOARCH=$TARGETARCH go build -o /console .
 
 FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
-RUN mkdir -p /data && chown 65532:65532 /data
+RUN apk upgrade --no-cache && mkdir -p /data && chown 65532:65532 /data
 COPY --from=build /console /usr/local/bin/console
 USER 65532:65532
 EXPOSE 8080

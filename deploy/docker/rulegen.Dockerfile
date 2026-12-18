@@ -8,7 +8,9 @@ COPY compiler /app/compiler
 # The fleet corpus (benign baseline + honeypot/attack) is the novelty-mining source; it is a dir of
 # labeled *.jsonl, which trace.load reads directly.
 COPY testdata/traces/fleet /app/corpus
-RUN pip install --no-cache-dir ./compiler
+RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/* \
+    && pip install --no-cache-dir ./compiler \
+    && pip uninstall -y pip
 USER 65532:65532
 
 # Defaults; the CronJob overrides --console (and may add --feeds).

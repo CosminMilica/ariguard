@@ -28,3 +28,7 @@ __pycache__/
 .DS_Store
 .idea/
 *.swp
+
+# arix
+/.arix/
+/.arix-security/

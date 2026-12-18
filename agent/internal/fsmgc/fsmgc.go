@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log/slog"
 	"maps"
+	"math"
 	"sync"
 
 	"github.com/CosminMilica/ariguard/agent/internal/metrics"
@@ -42,7 +43,7 @@ func Reason(e Entry, rules []fsm.Rule, now uint64, alive func(uint32) bool) stri
 		return ""
 	}
 	r := rules[e.Key.Rule]
-	if r.Scope == fsm.ScopeProcess && alive != nil && !alive(uint32(e.Key.ID)) {
+	if r.Scope == fsm.ScopeProcess && alive != nil && e.Key.ID <= math.MaxUint32 && !alive(uint32(e.Key.ID)) {
 		return ReasonExited
 	}
 	if r.WindowNs > 0 && e.State.State < r.TerminalFrom && now-e.State.UpdatedNs > r.WindowNs {
