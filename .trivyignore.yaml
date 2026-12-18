@@ -1,0 +1,34 @@
+misconfigurations:
+  - id: DS-0002
+    paths: [deploy/docker/Dockerfile]
+    statement: The agent loads eBPF programs and pins maps; it runs as root in the privileged DaemonSet.
+  - id: DS-0002
+    paths: [deploy/docker/honeypot/Dockerfile]
+    statement: The decoy runs injected commands as root so attack syscalls take the paths of a real compromise. Isolated clusters only.
+  - id: KSV-0005
+    paths: [deploy/k8s/base/daemonset.yaml]
+    statement: The privileged agent already holds SYS_ADMIN; the list documents what it needs (deploy/README.md).
+  - id: KSV-0010
+    paths: [deploy/k8s/base/daemonset.yaml]
+    statement: hostPID lets the agent resolve and act on host processes it monitors.
+  - id: KSV-0014
+    paths: [deploy/k8s/base/daemonset.yaml]
+    statement: The container is privileged, so a read-only root filesystem adds no boundary.
+  - id: KSV-0017
+    paths: [deploy/k8s/base/daemonset.yaml]
+    statement: The EDR agent attaches kernel programs and enforces on every process of the node.
+  - id: KSV-0118
+    paths: [deploy/k8s/base/daemonset.yaml]
+    statement: The privileged agent cannot run under a restricted pod security context.
+  - id: KSV-0056
+    paths: [deploy/k8s/base/rbac.yaml]
+    statement: Network isolation of a compromised pod writes a NetworkPolicy.
+  - id: AWS-0104
+    paths: [deploy/lab/aws/baseline/egress.tf]
+    statement: The lab egress proxy reaches allowlisted domains at any address; Squid enforces the domain allowlist.
+  - id: AWS-0132
+    paths: [deploy/lab/aws/baseline/main.tf]
+    statement: The lab artifacts bucket holds short-lived PoC builds; SSE-S3 is enough and avoids a KMS key per account.
+  - id: AWS-0131
+    paths: [deploy/lab/aws/lab-vpc.yaml]
+    statement: The root volumes are encrypted in NodeTemplate and SinkTemplate; the check does not follow an instance's launch template.

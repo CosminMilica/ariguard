@@ -44,32 +44,33 @@ The repo is public, so everything runs on free GitHub tiers. No paid runners or 
 | G10 rule-gen | `ci-rulegen`, `ci-rulegen-host` | every generated Sigma rule compiles and, in-kernel, detects its attack driver and stays silent on the benign twin; `ARIGUARD_REQUIRE_GATE` turns a skip (no bundle, no drivers) into a failure | yes |
 | G7 perf | — | latency + memory-vs-process (EVAL-4.1/4.2) | later, nightly only |
 
-Triggers: every PR and manual runs start `ci.yml`; pushes to `main` and `v*` tags run it inside
-`release.yml` (below). Superseded PR runs are cancelled. Artifacts (BPF object, e2e audit) are
-uploaded on failure.
+Triggers: every PR, every push to `main` and manual runs start `ci.yml`, which calls the
+[arix](https://github.com/CosminMilica/arix) pipeline; `arix.yaml` lists the gates above as jobs.
+Superseded PR runs are cancelled. The BPF object and the agent binaries go from G3 to the jobs that
+need them as artifacts.
 
 ### Release gate (P.2)
 
-`release.yml` calls `ci.yml` on the same commit and builds images only when every gate passed:
-`edge` from `main`, plus `X.Y.Z` when the commits make a release. Releases also wait for a
-reviewer in the `release` environment. Jobs get the least permissions they need (`contents: read`, plus `packages: write`
-for the image job). Actions are pinned by commit SHA (`@<sha> # vX.Y.Z`, kept current by
-Dependabot) and helm comes from a pinned release checked against its sha256.
+arix builds images only when every gate of the same run passed: `edge` from `main`, plus `X.Y.Z`
+when the commits make a release. Releases also wait for a reviewer in the `release` environment.
+Only arix's publish, images and release jobs get write permissions. arix and every action are pinned
+by commit SHA (`@<sha> # vX.Y.Z`, kept current by Dependabot); its tools come from `tools.lock`,
+each checked against its sha256.
 
-On `main`, `testdata/scripts/commits.sh next-version` reads the commits since the last `vX.Y.Z`
-tag: a breaking change (`!` or `BREAKING CHANGE:`) is a major release, `feat` a minor, `fix`,
+On `main`, arix reads the commits since the last `vX.Y.Z` tag: a breaking change (`!` or `BREAKING CHANGE:`) is a major release, `feat` a minor, `fix`,
 `perf` or `revert` a patch, anything else no release. A release run publishes the images and the
 cosign-signed chart to `oci://ghcr.io/cosminmilica/charts`, then tags `vX.Y.Z` and creates the
-GitHub release with notes generated from the merged PRs (`deploy/PACKAGING.md` §2). PR titles (the
+GitHub release (`deploy/PACKAGING.md` §2). PR titles (the
 squash-merge message) must be `type(scope): summary`, e.g. `feat(P.5): publish the chart`;
-`pr-title.yml` checks the title and `commits.yml` every commit of a PR.
+arix's `commits` job checks the title and every commit of a PR against the types in `arix.yaml`.
 
 Supply chain (P.4): images are pushed as `sha-<short>` only, then trivy fails the run on any
-fixable CRITICAL vulnerability; images that pass are signed with cosign (keyless), get a syft SPDX
+fixable HIGH or CRITICAL vulnerability (accepted ones in `.trivyignore`, with an expiry); images that pass are signed with cosign (keyless), get a syft SPDX
 SBOM attestation per platform and GitHub build provenance, and only then are tagged `edge` or
 `X.Y.Z`/`X.Y`. A release also uploads the static agent binaries, the chart, the SBOMs and a signed
-`checksums.txt` to the GitHub release. trivy and syft come from pinned releases checked against their
-sha256. `make verify-release V=X.Y.Z` checks all of it; see `deploy/PACKAGING.md` §2.
+`checksums.txt` to the GitHub release. arix's `security` job also scans every PR: gitleaks,
+trivy config (`.trivyignore.yaml` justifies the agent's privileges per path), zizmor, gosec and
+bandit, failing at HIGH. `make verify-release V=X.Y.Z` checks all of it; see `deploy/PACKAGING.md` §2.
 
 ## Kernel matrix (G4)
 
@@ -89,7 +90,7 @@ Without KVM (e.g. inside the Lima VM): `VIMTO_DISABLE_KVM=true make ci-kernel KE
 states. It fails above 70% of the 1M limit on every kernel, and on a >15% and >2,000-insn
 regression against `testdata/verifier/baseline.json` on the pinned kernels (5.15, 6.1, 6.6, 6.12);
 `7.0`, `stable` and the runner kernel move under the same label and get the ceiling only.
-Each leg uploads `verifier-<kernel>` (stats + violations as JSON); the `CI` job renders them as one
+Each leg keeps `bin/verifier/<kernel>.json` (stats + violations) as its artifact; the arix gate renders them as one
 program × kernel table in the run summary (`testdata/scripts/verifier-table.sh`).
 Refresh the baseline from a CI run with `make verifier-baseline-ci RUN=<run id>` (x86 numbers, preferred)
 or locally with `make verifier-baseline` (vimto on 5.15, 6.1, 6.6, 6.12).
@@ -103,14 +104,13 @@ Phase 2 LSM tests need `lsm=...,bpf` on the cmdline, which the runner can't set:
 
 ```
 .github/
-├── actions/setup/            composite: Go + optional Rust/bpf-linker/Python/helm
-├── workflows/ci.yml          pipeline: checks → Build BPF → kernel matrix + e2e → CI
-├── workflows/release.yml     ci.yml on the same commit → version from commits → images + signed chart to GHCR → tag + release
-├── workflows/pr-title.yml    conventional PR titles (the squash-merge commit)
-├── workflows/commits.yml     conventional commits on every PR commit
+├── workflows/ci.yml          the arix pipeline: checks → Build BPF → kernel matrix + e2e → images → release
 └── dependabot.yml            gomod, cargo, pip, actions (weekly, grouped)
 .golangci.yml                 default linters, includes the integration tag
 .vimto.toml                   kernel VM config for G4
+arix.yaml                     the gates as arix jobs, the images, the chart and the release assets
+.trivyignore                  accepted image vulnerabilities, each with a reason and an expiry
+.trivyignore.yaml             accepted config findings per path, each with a reason
 bpf/deny.toml                 cargo-deny policy
 Makefile                      ci ci-hygiene ci-unit ci-contract ci-bpf ci-kernel ci-e2e ci-security ci-helm ci-helm-install verifier-baseline verifier-baseline-ci
 pkg/fsm/btf_test.go           G3: ABI vs object BTF
@@ -120,7 +120,6 @@ agent/internal/integration/verifier_test.go G4: verifier stats per program + bud
 agent/internal/integration/gate_test.go    G10: generated rules vs their attack and benign drivers
 testdata/verifier/baseline.json            G4: committed verifier cost per pinned kernel
 testdata/scripts/verifier-table.sh         G4: program × kernel verifier table for the run summary
-testdata/scripts/commits.sh                conventional-commit check and next version from the commits
 testdata/scripts/helm-kind-install.sh      G8: chart install on kind with PSA baseline as the default
 agent/internal/responder/*_test.go          G1: isolation — every mode, skip guards, mute, idempotency, retry, concurrency, report callback, NetworkPolicy spec (fake clientset, -race)
 console/backend/api/quarantine_test.go      G1: quarantine ingest + read API

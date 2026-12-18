@@ -27,7 +27,7 @@ func TestParseConfigDefaults(t *testing.T) {
 		objectPath: "o.bpf", bundlePath: "p.bin", auditOut: "-",
 		isolate: responder.ModeOff, isolateFallback: responder.FallbackOff,
 		policySync: true, learnWindow: 10 * time.Second, protectedNS: "ariguard-system",
-		stateCapacity: uint(fsm.MaxTrackedWorkloads),
+		stateCapacity: fsm.MaxTrackedWorkloads,
 	}
 	if c != want {
 		t.Errorf("got %+v, want %+v", c, want)

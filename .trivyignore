@@ -1,0 +1,5 @@
+# busybox: the fixed apks are not in Alpine 3.24/3.25 yet.
+# wget FTP resume; no image runs wget.
+CVE-2026-124747 exp:2027-01-31
+# ash word splitting; only the nginx entrypoint runs in ash, on the image's own environment.
+CVE-2026-38754 exp:2027-01-31

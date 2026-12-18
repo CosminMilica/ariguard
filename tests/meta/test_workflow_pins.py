@@ -4,18 +4,7 @@ import yaml
 
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 
-# TODO: pin each of these to a commit SHA (keep the tag in a trailing comment), then delete the entry.
-UNPINNED_ALLOWLIST = {
-    "actions/checkout": "tag-pinned only",
-    "actions/upload-artifact": "tag-pinned only",
-    "actions/download-artifact": "tag-pinned only",
-    "actions/setup-go": "tag-pinned only",
-    "actions/setup-python": "tag-pinned only",
-    "helm/kind-action": "tag-pinned only",
-    "Swatinem/rust-cache": "tag-pinned only",
-    "golangci/golangci-lint-action": "tag-pinned only",
-    "bufbuild/buf-action": "tag-pinned only",
-}
+UNPINNED_ALLOWLIST: dict[str, str] = {}
 
 
 def yaml_files(root):

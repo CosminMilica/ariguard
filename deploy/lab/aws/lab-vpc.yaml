@@ -159,7 +159,7 @@ Resources:
         MetadataOptions: { HttpTokens: required, HttpPutResponseHopLimit: 1, InstanceMetadataTags: enabled }
         BlockDeviceMappings:
           - DeviceName: /dev/sda1
-            Ebs: { VolumeSize: 40, VolumeType: gp3, DeleteOnTermination: true }
+            Ebs: { VolumeSize: 40, VolumeType: gp3, DeleteOnTermination: true, Encrypted: true }
         UserData:
           Fn::Base64: !Sub |
             #!/bin/bash
@@ -188,6 +188,9 @@ Resources:
         IamInstanceProfile: { Name: !Ref DecoyProfile }
         InstanceMarketOptions: { MarketType: spot }
         MetadataOptions: { HttpTokens: required, HttpPutResponseHopLimit: 2, InstanceMetadataTags: enabled }
+        BlockDeviceMappings:
+          - DeviceName: /dev/sda1
+            Ebs: { VolumeType: gp3, DeleteOnTermination: true, Encrypted: true }
 
   Sink:
     Type: AWS::EC2::Instance

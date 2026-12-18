@@ -62,7 +62,7 @@ func (m Map) Capacity() uint32 { return m.State.MaxEntries() }
 func Now() uint64 {
 	var ts unix.Timespec
 	_ = unix.ClockGettime(unix.CLOCK_MONOTONIC, &ts)
-	return uint64(ts.Nano())
+	return uint64(max(ts.Nano(), 0))
 }
 
 // Alive reports whether tgid exists. It is meaningful only in the host PID namespace, where the

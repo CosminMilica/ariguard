@@ -26,13 +26,16 @@ helm upgrade --install ariguard deploy/helm/ariguard -n ariguard --create-namesp
 kubectl label ns ariguard pod-security.kubernetes.io/enforce=restricted   # optional, recommended
 ```
 
-Released charts are in GHCR, signed with cosign by the release workflow. Use the registry
-instead of the checkout, and verify the signature first:
+Released charts are in GHCR, signed with cosign by the arix pipeline from this repository's
+`main` (releases up to 0.2.0: by `CosminMilica/ariguard/.github/workflows/release.yml`). Use the
+registry instead of the checkout, and verify the signature first:
 
 ```sh
 cosign verify ghcr.io/cosminmilica/charts/ariguard:X.Y.Z \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  --certificate-identity-regexp '^https://github.com/CosminMilica/ariguard/\.github/workflows/release\.yml@refs/(heads/main|tags/v.*)$'
+  --certificate-identity-regexp '^https://github.com/CosminMilica/arix/\.github/workflows/pipeline\.yml@' \
+  --certificate-github-workflow-repository CosminMilica/ariguard \
+  --certificate-github-workflow-ref refs/heads/main
 helm upgrade --install ariguard oci://ghcr.io/cosminmilica/charts/ariguard --version X.Y.Z \
   -n ariguard --create-namespace \
   --set auth.token="$(openssl rand -hex 32)" \

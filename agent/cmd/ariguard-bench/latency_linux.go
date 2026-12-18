@@ -93,10 +93,11 @@ func ariguardProgramStats() ([]progStat, error) {
 		if err != nil {
 			continue
 		}
+		ns := max(st.Runtime.Nanoseconds(), 0)
 		out = append(out, progStat{
 			name:      info.Name,
 			runCount:  st.RunCount,
-			runTimeNs: uint64(st.Runtime.Nanoseconds()),
+			runTimeNs: uint64(ns),
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].name < out[j].name })

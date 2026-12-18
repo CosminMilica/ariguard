@@ -187,7 +187,9 @@ func ConnDstFields(c fsm.ConnDst) (string, uint16) {
 	if c.IP == 0 {
 		return "", 0
 	}
-	ip := net.IPv4(byte(c.IP), byte(c.IP>>8), byte(c.IP>>16), byte(c.IP>>24)).String()
+	var b [4]byte
+	binary.LittleEndian.PutUint32(b[:], c.IP)
+	ip := net.IP(b[:]).String()
 	return ip, c.Port>>8 | c.Port<<8
 }
 

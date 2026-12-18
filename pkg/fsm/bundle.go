@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 )
 
 // Policy bundle format v3 — see docs/architecture.md (Phase 1.5).
@@ -62,13 +63,20 @@ func (b *Bundle) Marshal() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	var n [4]uint32
+	for i, c := range [4]int{len(b.Rules), len(b.Transitions), len(b.Bindings), len(meta)} {
+		if c < 0 || c > math.MaxUint32 {
+			return nil, fmt.Errorf("fsm: bundle section of %d entries overflows the header", c)
+		}
+		n[i] = uint32(c)
+	}
 	hdr := bundleHeader{
 		Magic:          bundleMagic,
 		Version:        bundleVersion,
-		NumRules:       uint32(len(b.Rules)),
-		NumTransitions: uint32(len(b.Transitions)),
-		NumBindings:    uint32(len(b.Bindings)),
-		MetaLen:        uint32(len(meta)),
+		NumRules:       n[0],
+		NumTransitions: n[1],
+		NumBindings:    n[2],
+		MetaLen:        n[3],
 	}
 	size := bundleHeaderSize + len(b.Rules)*ruleSize + len(b.Transitions)*transitionSize +
 		len(b.Bindings)*bindingSize + len(meta)
@@ -209,7 +217,7 @@ func (b *Bundle) validateBinding(bd Binding) error {
 	if bd.Hook >= NumHooks {
 		return fmt.Errorf("unknown hook %d", bd.Hook)
 	}
-	if bd.Rule >= uint32(len(b.Rules)) {
+	if int(bd.Rule) >= len(b.Rules) {
 		return fmt.Errorf("rule %d out of range", bd.Rule)
 	}
 	if bd.Event >= b.Rules[bd.Rule].NumEvents {
@@ -266,7 +274,13 @@ func (b *Bundle) GroupBindings() ([NumHooks]HookBindings, error) {
 }
 
 // Policy returns the AG_POLICY value that activates this bundle.
-func (b *Bundle) Policy() Policy { return Policy{NumRules: uint32(len(b.Rules))} }
+func (b *Bundle) Policy() Policy {
+	n := len(b.Rules)
+	if n < 0 || n > int(MaxRules) {
+		n = int(MaxRules)
+	}
+	return Policy{NumRules: uint32(n)}
+}
 
 // At returns rule's transition for (state, event).
 func (b *Bundle) At(rule, state, event uint32) Transition {
