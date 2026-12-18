@@ -122,7 +122,7 @@ func spawnWorker(path string, steps int, sleepNs int64, cgDir string) (*worker, 
 	if err != nil {
 		self = os.Args[0]
 	}
-	cmd := exec.Command(self)
+	cmd := exec.Command(self) // #nosec G702 -- re-runs its own binary as the load worker
 	cmd.Env = append(os.Environ(),
 		envWorker+"=1",
 		envWorkerPath+"="+path,
@@ -174,7 +174,7 @@ func newBenchCgroup() (string, error) {
 
 // moveToCgroup writes pid into the cgroup's cgroup.procs file.
 func moveToCgroup(dir string, pid int) error {
-	return os.WriteFile(filepath.Join(dir, "cgroup.procs"), []byte(strconv.Itoa(pid)), 0o644)
+	return os.WriteFile(filepath.Join(dir, "cgroup.procs"), []byte(strconv.Itoa(pid)), 0o644) // #nosec G703 -- dir is its own MkdirTemp under cgroupRoot
 }
 
 // openOut returns the CSV destination and a close function; "" means stdout.

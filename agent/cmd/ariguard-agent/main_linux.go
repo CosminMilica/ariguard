@@ -66,7 +66,7 @@ func run(log *slog.Logger) error {
 	}
 	defer closeOut()
 
-	obj, err := loader.Load(cfg.objectPath, log, loader.WithStateCapacity(uint32(cfg.stateCapacity)))
+	obj, err := loader.Load(cfg.objectPath, log, loader.WithStateCapacity(cfg.stateCapacity))
 	if err != nil {
 		return err
 	}

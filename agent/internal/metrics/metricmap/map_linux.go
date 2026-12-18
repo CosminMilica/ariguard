@@ -98,10 +98,11 @@ func (r Reader) Programs() ([]metrics.ProgramStat, error) {
 		if err != nil {
 			return nil, fmt.Errorf("stats for program %s: %w", name, err)
 		}
+		ns := max(st.Runtime.Nanoseconds(), 0)
 		out = append(out, metrics.ProgramStat{
 			Name:      name,
 			Runs:      st.RunCount,
-			RuntimeNs: uint64(st.Runtime.Nanoseconds()),
+			RuntimeNs: uint64(ns),
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
