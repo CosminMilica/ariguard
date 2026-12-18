@@ -78,7 +78,7 @@ PLATFORMS ?= linux/amd64,linux/arm64
 
 # Release / Helm
 REGISTRY ?= ghcr.io/cosminmilica
-VERSION ?= $(shell cat $(CURDIR)/VERSION)
+VERSION ?= 0.0.0-dev
 HELM_CHART ?= deploy/helm/ariguard
 HELM_RELEASE ?= ariguard
 HELM_NS ?= ariguard
@@ -256,15 +256,14 @@ ci-console: ## G7: console backend tests + frontend build + image builds (separa
 	docker build -t ariguard-console-backend:ci console/backend
 	docker build -t ariguard-console-frontend:ci console/frontend
 
-ci-version: ## VERSION is valid semver and matches the chart version and appVersion
-	@v=$$(cat VERSION); \
-	cv=$$(sed -n 's/^version: *//p' $(HELM_CHART)/Chart.yaml | tr -d '"'); \
+ci-version: ## Chart.yaml stays at version 0.0.0-dev / appVersion edge; releases set both when packaging
+	@cv=$$(sed -n 's/^version: *//p' $(HELM_CHART)/Chart.yaml | tr -d '"'); \
 	av=$$(sed -n 's/^appVersion: *//p' $(HELM_CHART)/Chart.yaml | tr -d '"'); \
-	echo "$$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$$' || { echo "VERSION '$$v' is not semver"; exit 1; }; \
-	[ "$$cv" = "$$v" ] && [ "$$av" = "$$v" ] || { echo "VERSION=$$v but Chart.yaml version=$$cv appVersion=$$av"; exit 1; }; \
-	echo "version $$v consistent"
+	[ "$$cv" = 0.0.0-dev ] && [ "$$av" = edge ] || { echo "Chart.yaml version=$$cv appVersion=$$av, want 0.0.0-dev/edge"; exit 1; }; \
+	echo "Chart.yaml at 0.0.0-dev/edge"
 
-chart-package: ## Package the Helm chart at VERSION into bin/
+chart-package: ## Package the Helm chart as release VERSION=X.Y.Z into bin/
+	@echo "$(VERSION)" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$$' || { echo "chart-package needs VERSION=X.Y.Z, got $(VERSION)"; exit 1; }
 	@mkdir -p bin
 	helm package $(HELM_CHART) --version $(VERSION) --app-version $(VERSION) -d bin
 
@@ -427,12 +426,12 @@ images-tag: ## Add TAGS to each IMAGE_REFS digest without rebuilding; fails if a
 	done
 
 GH_REPO_SLUG := CosminMilica/ariguard
-V            ?= $(VERSION)
+V            ?= edge
 COSIGN_ID    := --certificate-oidc-issuer https://token.actions.githubusercontent.com \
 	--certificate-identity-regexp '^https://github.com/$(GH_REPO_SLUG)/\.github/workflows/release\.yml@refs/(heads/main|tags/v.*)$$'
 GH_ATTEST    := gh attestation verify --repo $(GH_REPO_SLUG) --signer-workflow $(GH_REPO_SLUG)/.github/workflows/release.yml
 
-verify-images: ## Verify the images at tag V (default VERSION, or V=edge): signature, SBOM per platform, provenance
+verify-images: ## Verify the images at tag V (default edge, or V=X.Y.Z): signature, SBOM per platform, provenance
 	@for img in $(IMAGES); do \
 		ref=$(REGISTRY)/$$img:$(V); \
 		cosign verify $(COSIGN_ID) $$ref > /dev/null || exit 1; \

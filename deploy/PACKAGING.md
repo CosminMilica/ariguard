@@ -46,17 +46,29 @@ The raw `deploy/k8s` kustomize stays for quick local dev; Helm is the shipped pa
 
 ## 2. CI — build + push to GHCR (`.github/workflows/release.yml`)
 
-Triggers: push to `main`, tags `v*`, and manual `workflow_dispatch`. Each run first calls
-`ci.yml` on the same commit; images are built only if CI passes, and a release also waits for a
-reviewer in the `release` environment. `permissions: {}` at the top; the image job gets
+Triggers: push to `main` and manual `workflow_dispatch`. Each run first calls `ci.yml` on the
+same commit; images are built only if CI passes, and a release also waits for a reviewer in the
+`release` environment. `permissions: {}` at the top; the image job gets
 `contents: read` + `packages: write` + `id-token: write` (keyless signing) + `attestations: write`,
 and only the release-assets job gets `contents: write`.
 
-Releases come from release-please (P.5): on every push to `main` it opens or updates the release
-PR, which bumps `VERSION`, the chart `version`/`appVersion` and `CHANGELOG.md` together from the
-conventional commits since the last release. Merging it creates the tag `vX.Y.Z` and the GitHub
-release, and the same run publishes that version: a tag pushed with `GITHUB_TOKEN` starts no
-workflow, so `release.yml` does not wait for one. A `v*` tag pushed by hand still publishes.
+The version comes from the commits. On `main`, the version job runs
+`testdata/scripts/commits.sh next-version` over the commits since the last `vX.Y.Z` tag; PRs are
+squash-merged, so each commit is a PR title:
+
+| Commit since the last tag | Release |
+|---|---|
+| `type(scope)!: …` or a `BREAKING CHANGE:` footer | major, `X+1.0.0` (also before 1.0) |
+| `feat: …` | minor, `X.Y+1.0` |
+| `fix: …`, `perf: …`, `revert: …` | patch, `X.Y.Z+1` |
+| `build`, `chore`, `ci`, `docs`, `refactor`, `test` only | none, the run publishes `edge` |
+
+The highest bump wins. A release run waits for the `release` approval, publishes `X.Y.Z`, then
+creates the tag `vX.Y.Z` on the commit and the GitHub release with notes generated from the merged
+PRs. To force a version, run the workflow on `main` with the `version` input. There is no
+`VERSION` file and no changelog file: Chart.yaml stays at `0.0.0-dev`/`edge` and the release sets
+the chart `version`/`appVersion` when it packages it. `pr-title.yml` checks the PR title and
+`commits.yml` every commit of a PR.
 
 Steps:
 1. `docker/setup-qemu-action` + `docker/setup-buildx-action`; `docker login ghcr.io` with `GITHUB_TOKEN`.
@@ -74,15 +86,14 @@ Steps:
    index digest (index + platform images), `cosign attest --type spdxjson` of each SBOM on its
    platform digest; then `actions/attest-build-provenance` per image, pushed to GHCR.
 6. `make images-tag`: adds `edge` on `main`, `X.Y.Z` and `X.Y` on a release (no `v` prefix, no
-   `latest`) to the same digests, and fails if a tag lands on another digest. The release version
-   must match `VERSION` or the release fails.
+   `latest`) to the same digests, and fails if a tag lands on another digest.
 7. On a release: `helm push` the chart to `oci://ghcr.io/cosminmilica/charts`, `cosign sign` it by
    digest (keyless, the workflow's identity) and attest its provenance, so
    `helm install oci://ghcr.io/cosminmilica/charts/ariguard --version X.Y.Z` works.
-8. On a release, the release-assets job uploads to the GitHub release: `ariguard-agent-linux-{amd64,arm64}`,
-   the chart `.tgz`, the 8 SBOMs, `checksums.txt` and its `cosign sign-blob` bundle
-   `checksums.txt.sigstore.json`, plus one provenance attestation over every file in `checksums.txt`.
-   A hand-pushed `v*` tag without a GitHub release gets one.
+8. On a release, the release-assets job creates the tag and the GitHub release with
+   `ariguard-agent-linux-{amd64,arm64}`, the chart `.tgz`, the 8 SBOMs, `checksums.txt` and its
+   `cosign sign-blob` bundle `checksums.txt.sigstore.json`, plus one provenance attestation over
+   every file in `checksums.txt`. A run that fails before this step leaves no tag.
 9. First publish: mark each package **public** in the repo's package settings (one-time), the chart included.
 
 Verify a release with `make verify-release V=X.Y.Z` (cosign, gh): every image's signature, its
@@ -91,7 +102,7 @@ the signed `checksums.txt`. `make verify-images V=edge` checks the `edge` images
 syft versions are pinned with their sha256 in `.github/actions/setup` (input `supply-chain`), like helm.
 
 ## 3. Open points (thought-through)
-- **Versioning**: the `VERSION` file is the single source. The Makefile, image tags and the chart `version`/`appVersion` follow it; `make ci-version` fails on drift. `edge` tracks `main`; there is no `latest`.
+- **Versioning**: the `vX.Y.Z` tags are the single source (§2). Chart.yaml stays at `0.0.0-dev`/`edge` and `make ci-version` fails if it is bumped by hand; `make chart-package VERSION=X.Y.Z` sets both. `edge` tracks `main`; there is no `latest`.
 - **Agent multi-arch**: the Go binary is cross-compiled per arch outside buildx (`AGENT_ARCHES`); the image copies `bin/linux_${TARGETARCH}`. `make image` builds the host arch only.
 - **arm64 CI**: `Kernel arm64` (runner kernel, plus 6.6 in vimto when the runner has KVM; verifier ceiling only, the baseline is x86) and `Helm install (kind, arm64)` run on `ubuntu-24.04-arm`.
 - **Gate on CI**: `release.yml` runs `ci.yml` first and publishes nothing from a red commit; PRs run `ci.yml` directly.

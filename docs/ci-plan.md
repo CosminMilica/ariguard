@@ -51,16 +51,18 @@ uploaded on failure.
 ### Release gate (P.2)
 
 `release.yml` calls `ci.yml` on the same commit and builds images only when every gate passed:
-`edge` from `main`, `X.Y.Z` from a tag. Tag publishes also wait for a reviewer in the `release`
-environment. Jobs get the least permissions they need (`contents: read`, plus `packages: write`
+`edge` from `main`, plus `X.Y.Z` when the commits make a release. Releases also wait for a
+reviewer in the `release` environment. Jobs get the least permissions they need (`contents: read`, plus `packages: write`
 for the image job). Actions are pinned by commit SHA (`@<sha> # vX.Y.Z`, kept current by
 Dependabot) and helm comes from a pinned release checked against its sha256.
 
-On `main`, release-please keeps a release PR open (P.5). Merging it tags `vX.Y.Z`, writes
-`CHANGELOG.md`, and the same run publishes the images and the cosign-signed chart to
-`oci://ghcr.io/cosminmilica/charts`. release-please reads conventional commits only, so PR titles
-(the squash-merge message) must be `type(scope): summary`, e.g. `feat(P.5): publish the chart`;
-`pr-title.yml` checks it on every PR.
+On `main`, `testdata/scripts/commits.sh next-version` reads the commits since the last `vX.Y.Z`
+tag: a breaking change (`!` or `BREAKING CHANGE:`) is a major release, `feat` a minor, `fix`,
+`perf` or `revert` a patch, anything else no release. A release run publishes the images and the
+cosign-signed chart to `oci://ghcr.io/cosminmilica/charts`, then tags `vX.Y.Z` and creates the
+GitHub release with notes generated from the merged PRs (`deploy/PACKAGING.md` §2). PR titles (the
+squash-merge message) must be `type(scope): summary`, e.g. `feat(P.5): publish the chart`;
+`pr-title.yml` checks the title and `commits.yml` every commit of a PR.
 
 Supply chain (P.4): images are pushed as `sha-<short>` only, then trivy fails the run on any
 fixable CRITICAL vulnerability; images that pass are signed with cosign (keyless), get a syft SPDX
@@ -103,11 +105,11 @@ Phase 2 LSM tests need `lsm=...,bpf` on the cmdline, which the runner can't set:
 .github/
 ├── actions/setup/            composite: Go + optional Rust/bpf-linker/Python/helm
 ├── workflows/ci.yml          pipeline: checks → Build BPF → kernel matrix + e2e → CI
-├── workflows/release.yml     ci.yml on the same commit → release-please → images + signed chart to GHCR
-├── workflows/pr-title.yml    conventional PR titles (release-please input)
+├── workflows/release.yml     ci.yml on the same commit → version from commits → images + signed chart to GHCR → tag + release
+├── workflows/pr-title.yml    conventional PR titles (the squash-merge commit)
+├── workflows/commits.yml     conventional commits on every PR commit
 └── dependabot.yml            gomod, cargo, pip, actions (weekly, grouped)
 .golangci.yml                 default linters, includes the integration tag
-release-please-config.json    release PR: VERSION, chart version/appVersion, CHANGELOG.md
 .vimto.toml                   kernel VM config for G4
 bpf/deny.toml                 cargo-deny policy
 Makefile                      ci ci-hygiene ci-unit ci-contract ci-bpf ci-kernel ci-e2e ci-security ci-helm ci-helm-install verifier-baseline verifier-baseline-ci
@@ -118,6 +120,7 @@ agent/internal/integration/verifier_test.go G4: verifier stats per program + bud
 agent/internal/integration/gate_test.go    G10: generated rules vs their attack and benign drivers
 testdata/verifier/baseline.json            G4: committed verifier cost per pinned kernel
 testdata/scripts/verifier-table.sh         G4: program × kernel verifier table for the run summary
+testdata/scripts/commits.sh                conventional-commit check and next version from the commits
 testdata/scripts/helm-kind-install.sh      G8: chart install on kind with PSA baseline as the default
 agent/internal/responder/*_test.go          G1: isolation — every mode, skip guards, mute, idempotency, retry, concurrency, report callback, NetworkPolicy spec (fake clientset, -race)
 console/backend/api/quarantine_test.go      G1: quarantine ingest + read API
